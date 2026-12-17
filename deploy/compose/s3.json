@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "harness",
+      "credentials": [{ "accessKey": "harness", "secretKey": "harness-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

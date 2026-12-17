@@ -1,0 +1,57 @@
+# Local stack. Development credentials only; real deployments inject secrets.
+# Images are pinned by digest (SPEC section 8, supply chain).
+name: meta-harness
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+    environment:
+      POSTGRES_USER: harness
+      POSTGRES_PASSWORD: harness
+      POSTGRES_DB: harness
+    ports: ["5432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harness -d harness"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3-compatible object store. SeaweedFS is Apache-2.0 (ARCHITECTURE A15).
+  object-store:
+    image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports: ["8333:8333"]
+    volumes:
+      - object-data:/data
+      - ./s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://harness:harness@postgres:5432/harness
+      S3_ENDPOINT_URL: http://object-store:8333
+      S3_ACCESS_KEY: harness
+      S3_SECRET_KEY: harness-secret
+      S3_BUCKET: artefacts
+    ports: ["8000:8000"]
+    read_only: true
+    depends_on:
+      postgres: { condition: service_healthy }
+      object-store: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 3s
+      timeout: 6s
+      retries: 30
+
+volumes:
+  postgres-data:
+  object-data:

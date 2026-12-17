@@ -1,0 +1,50 @@
+[project]
+name = "meta-harness"
+version = "0.1.0"
+description = "Governed control plane above coding-agent harnesses"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/api"]
+
+[dependency-groups]
+dev = [
+    "meta-harness-api",
+    "httpx>=0.28",
+    "pyright>=1.1.400",
+    "pytest>=8.3",
+    "pytest-asyncio>=1.0",
+    "ruff>=0.9",
+]
+
+[tool.uv.sources]
+meta-harness-api = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["meta_harness_api"]
+
+[tool.pyright]
+include = ["apps/api/src", "apps/api/tests", "tools", "tests"]
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownVariableType = false
+reportUnknownArgumentType = false
+reportMissingModuleSource = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["apps/api/tests", "tests"]
+markers = ["stack: needs the Compose stack (API_BASE_URL set)"]
