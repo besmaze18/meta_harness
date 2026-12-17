@@ -1,7 +1,7 @@
 # Dependency licence register
 
 Permitted licences: MIT, Apache-2.0, BSD (2- and 3-clause) and PostgreSQL. Every package in
-`uv.lock` needs a row here; `tools/check_licences.py` fails CI when a row is missing, a
+`uv.lock`, and every Node package that ships in the portal bundle, needs a row here; `tools/check_licences.py` fails CI when a row is missing, a
 licence is not permitted, or a denied package appears. Scope `dev` means the package is used
 to build and test and is not in a shipped image.
 
@@ -36,6 +36,7 @@ checkpointer may be imported.
 | pydantic | MIT | runtime |
 | pydantic-core | MIT | runtime |
 | pygments | BSD-2-Clause | dev |
+| pyyaml | MIT | runtime |
 | pyright | MIT | dev |
 | pytest | MIT | dev |
 | pytest-asyncio | Apache-2.0 | dev |
@@ -58,9 +59,32 @@ Packages whose licence is outside the permitted list. Each needs the owner's agr
 | typing-extensions | PSF-2.0 | Permissive, BSD-style; required by FastAPI and Pydantic. Owner to confirm |
 | certifi | MPL-2.0 | Test-only (pulled in by the HTTP test client), used unmodified, not in a shipped image. Owner to confirm |
 
+## Node packages
+
+Packages that ship in the portal bundle. Build-only packages are checked from the licence
+recorded in `apps/portal/package-lock.json` and need no row.
+
+| Package | Licence | Scope |
+|---|---|---|
+| react | MIT | runtime |
+| react-dom | MIT | runtime |
+| scheduler | MIT | runtime |
+
+## Build-tool licence exceptions
+
+Licences accepted for build-only Node packages, which never reach a shipped bundle or image.
+Each needs the owner's agreement.
+
+| Licence | Why it is accepted |
+|---|---|
+| ISC | Permissive, equivalent to MIT; `picocolors`, used by the bundler. Owner to confirm |
+| MPL-2.0 | `lightningcss`, the bundler's CSS minifier; used unmodified at build time. Owner to confirm |
+
 ## Services and images
 
 | Component | Licence | Used for |
 |---|---|---|
 | PostgreSQL | PostgreSQL | Ledger, checkpoints, projects |
 | SeaweedFS | Apache-2.0 | S3-compatible object store in the Compose stack (MinIO and Garage are AGPL) |
+| nginx | BSD-2-Clause | Serves the portal and proxies the api |
+| Node.js | MIT | Builds the portal; not in a shipped image |

@@ -12,6 +12,7 @@ class Settings:
     s3_secret_key: str
     s3_bucket: str
     s3_region: str
+    branding_file: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -25,4 +26,5 @@ class Settings:
             s3_secret_key=env.get("S3_SECRET_KEY", "harness-secret"),
             s3_bucket=env.get("S3_BUCKET", "artefacts"),
             s3_region=env.get("S3_REGION", "us-east-1"),
+            branding_file=env.get("BRANDING_FILE", "factory/branding.yaml"),
         )

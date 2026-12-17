@@ -1,0 +1,8 @@
+# White-label settings (FR-19). Change these to rebrand; no code change needed.
+name: Meta Harness
+logo_text: MH
+colours:
+  primary: "#1f4e79"
+  accent: "#2e8b57"
+  background: "#f5f6f8"
+  text: "#1b1f24"

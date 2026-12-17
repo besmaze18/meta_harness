@@ -1,10 +1,14 @@
 """Application factory for the api service."""
 
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from . import db, runs
+from .branding import Branding, load_branding
 from .config import Settings
 from .health import Check, object_store_check, postgres_check, run_checks
 
@@ -21,7 +25,23 @@ def create_app(
             "object_store": object_store_check(settings),
         }
     )
-    app = FastAPI(title="api", docs_url=None, redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        app.state.pool = await db.create_pool(settings.database_url)
+        try:
+            await db.migrate(app.state.pool)
+            yield
+        finally:
+            await app.state.pool.close()
+
+    app = FastAPI(title="api", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.include_router(runs.router)
+    brand = load_branding(Path(settings.branding_file))
+
+    @app.get("/branding")
+    async def branding() -> Branding:  # pyright: ignore[reportUnusedFunction]
+        return brand
 
     @app.get("/health")
     async def health() -> JSONResponse:  # pyright: ignore[reportUnusedFunction]

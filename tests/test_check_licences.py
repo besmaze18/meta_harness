@@ -91,5 +91,69 @@ source = { editable = "apps/api" }
     assert cl.locked_packages(lock) == {"some-dep"}
 
 
+NODE_REGISTER = """
+## Node packages
+
+| Package | Licence | Scope |
+|---|---|---|
+| react | MIT | runtime |
+
+## Build-tool licence exceptions
+
+| Licence | Why |
+|---|---|
+| ISC | permissive |
+"""
+
+
+def _node(*packages: tuple[str, str | None, bool]) -> list[str]:
+    return cl.check_node([cl.NodePackage(*p) for p in packages], cl.parse_register(NODE_REGISTER))
+
+
+def test_node_shipped_and_build_packages_pass() -> None:
+    assert _node(("react", "MIT", True), ("bundler", "MIT", False), ("colours", "ISC", False)) == []
+
+
+def test_node_shipped_package_must_be_listed() -> None:
+    assert _node(("react", "MIT", True), ("left-pad", "MIT", True)) == [
+        "left-pad (node): ships in the bundle, not listed in LICENSES.md"
+    ]
+
+
+def test_node_shipped_package_cannot_use_a_build_tool_exception() -> None:
+    register = NODE_REGISTER.replace("| react | MIT |", "| react | ISC |")
+    problems = cl.check_node([cl.NodePackage("react", "ISC", True)], cl.parse_register(register))
+    assert problems == ["react (node): licence 'ISC' is not permitted"]
+
+
+def test_node_build_package_with_unaccepted_licence_fails() -> None:
+    assert _node(("react", "MIT", True), ("tool", "GPL-3.0", False)) == [
+        "tool (node): licence 'GPL-3.0' is not permitted"
+    ]
+    assert _node(("react", "MIT", True), ("tool", "CC-BY-4.0", False)) == [
+        "tool (node): build-tool licence 'CC-BY-4.0' is not accepted"
+    ]
+
+
+def test_node_package_without_a_licence_fails() -> None:
+    assert _node(("react", "MIT", True), ("mystery", None, False)) == [
+        "mystery (node): no licence recorded in the lock file"
+    ]
+
+
+def test_node_lock_parsing_reads_names_licences_and_dev_flag() -> None:
+    lock = (
+        '{"packages": {"": {"name": "portal"}, '
+        '"node_modules/react": {"license": "MIT"}, '
+        '"node_modules/a/node_modules/@scope/b": {"license": "ISC", "dev": true}}}'
+    )
+    assert cl.node_packages(lock) == [
+        cl.NodePackage("react", "MIT", True),
+        cl.NodePackage("@scope/b", "ISC", False),
+    ]
+
+
 def test_repository_register_is_clean() -> None:
-    assert cl.main(["--lock", str(ROOT / "uv.lock"), "--register", str(ROOT / "LICENSES.md")]) == 0
+    args = ["--lock", str(ROOT / "uv.lock"), "--register", str(ROOT / "LICENSES.md")]
+    args += ["--npm-lock", str(ROOT / "apps" / "portal" / "package-lock.json")]
+    assert cl.main(args) == 0

@@ -11,7 +11,15 @@ docker compose -f deploy/compose/compose.yaml up -d --build --wait
 curl localhost:8000/health
 ```
 
-The stack is `api`, Postgres and SeaweedFS (S3-compatible, Apache-2.0).
+The stack is `api`, `portal` (http://localhost:8080), Postgres and SeaweedFS (S3-compatible,
+Apache-2.0). Start a run with:
+
+```sh
+curl -X POST localhost:8000/runs -H 'content-type: application/json' \
+  -d '{"tracker_key": "DEMO-1", "project": "demo", "title": "First run", "ticket": {}}'
+```
+
+It appears in the portal, and `GET /runs/{id}/audit-export` returns its ledger with a chain check.
 
 ## Develop
 
@@ -19,9 +27,12 @@ The stack is `api`, Postgres and SeaweedFS (S3-compatible, Apache-2.0).
 uv sync
 uv run ruff check . && uv run ruff format --check .
 uv run pyright
-uv run python tools/check_licences.py   # every dependency must be in LICENSES.md
+uv run python tools/check_licences.py --npm-lock apps/portal/package-lock.json   # every dependency must be in LICENSES.md
 uv run pytest                           # unit tests
-API_BASE_URL=http://localhost:8000 uv run pytest -m stack   # against the Compose stack
+# against the Compose stack
+API_BASE_URL=http://localhost:8000 \
+  DATABASE_URL=postgresql://harness:harness@localhost:5432/harness uv run pytest
+(cd apps/portal && npm ci && PORTAL_URL=http://localhost:8080 npx playwright test)
 ```
 
 Adding a dependency means adding its row to `LICENSES.md`; CI fails otherwise.

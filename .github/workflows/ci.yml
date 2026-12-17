@@ -27,9 +27,25 @@ jobs:
       - name: Type-check
         run: uv run pyright
       - name: Licence register
-        run: uv run python tools/check_licences.py
+        run: uv run python tools/check_licences.py --npm-lock apps/portal/package-lock.json
       - name: Unit tests
         run: uv run pytest -q
+
+  portal:
+    name: Portal type-check and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/portal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/portal/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
 
   stack:
     name: Compose stack
@@ -43,10 +59,24 @@ jobs:
       - run: uv sync --frozen
       - name: Start the stack
         run: docker compose -f deploy/compose/compose.yaml up -d --build --wait --wait-timeout 180
-      - name: GET /health against the stack
-        run: uv run pytest -q -m stack
+      - name: API and ledger tests against the stack
+        run: uv run pytest -q
         env:
           API_BASE_URL: http://localhost:8000
+          DATABASE_URL: postgresql://harness:harness@localhost:5432/harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/portal/package-lock.json
+      - name: Portal tests in a browser
+        working-directory: apps/portal
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npx playwright test
+        env:
+          PORTAL_URL: http://localhost:8080
       - name: Logs on failure
         if: failure()
         run: docker compose -f deploy/compose/compose.yaml logs --no-color

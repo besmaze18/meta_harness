@@ -9,13 +9,20 @@ Rules (CLAUDE.md invariant 9):
   source-available unless the package is an accepted exception;
 - the register holds no row for a package that is no longer locked.
 
+Node packages (package-lock.json, which records each package's licence):
+- a package that ships in the portal bundle follows the rules above;
+- a build-only package is permitted, or its licence has a row in the
+  "Build-tool licence exceptions" table.
+
 Usage: python tools/check_licences.py [--lock uv.lock] [--register LICENSES.md]
+           [--npm-lock apps/portal/package-lock.json]
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import json
 import re
 import sys
 import tomllib
@@ -41,8 +48,10 @@ RESTRICTED = re.compile(
 
 @dataclass(frozen=True)
 class Register:
-    licences: dict[str, str]  # package -> licence expression
+    licences: dict[str, str]  # Python package -> licence expression
     exceptions: set[str]
+    node_licences: dict[str, str]  # shipped Node package -> licence
+    build_tool_licences: set[str]  # licences accepted for build-only Node packages
 
 
 def normalise(name: str) -> str:
@@ -52,6 +61,8 @@ def normalise(name: str) -> str:
 def parse_register(text: str) -> Register:
     licences: dict[str, str] = {}
     exceptions: set[str] = set()
+    node_licences: dict[str, str] = {}
+    build_tool_licences: set[str] = set()
     section = ""
     for line in text.splitlines():
         if line.startswith("#"):
@@ -62,12 +73,58 @@ def parse_register(text: str) -> Register:
             continue
         if cells[0].lower() == "package":
             continue
-        name = normalise(cells[0].strip("`"))
+        first = cells[0].strip("`")
         if section.startswith("accepted exceptions"):
-            exceptions.add(name)
-        elif section.endswith("packages"):
-            licences[name] = cells[1]
-    return Register(licences, exceptions)
+            exceptions.add(normalise(first))
+        elif section.startswith("build-tool licence exceptions"):
+            build_tool_licences.add(first)
+        elif section.startswith("node packages"):
+            node_licences[first] = cells[1]
+        elif section.startswith("python packages"):
+            licences[normalise(first)] = cells[1]
+    return Register(licences, exceptions, node_licences, build_tool_licences)
+
+
+@dataclass(frozen=True)
+class NodePackage:
+    name: str
+    licence: str | None
+    ships: bool  # False for build-only (dev) packages
+
+
+def node_packages(lock_text: str) -> list[NodePackage]:
+    packages = json.loads(lock_text).get("packages", {})
+    return [
+        NodePackage(
+            name=path.rsplit("node_modules/", 1)[-1],
+            licence=entry.get("license"),
+            ships=not entry.get("dev", False),
+        )
+        for path, entry in packages.items()
+        if path
+    ]
+
+
+def check_node(packages: list[NodePackage], register: Register) -> list[str]:
+    problems: list[str] = []
+    shipped: set[str] = set()
+    for package in sorted(packages, key=lambda p: p.name):
+        name, licence = package.name, package.licence
+        if not licence:
+            problems.append(f"{name} (node): no licence recorded in the lock file")
+        elif RESTRICTED.search(licence) and licence not in register.build_tool_licences:
+            problems.append(f"{name} (node): licence '{licence}' is not permitted")
+        elif package.ships:
+            shipped.add(name)
+            if name not in register.node_licences:
+                problems.append(f"{name} (node): ships in the bundle, not listed in LICENSES.md")
+            elif not permitted(licence):
+                problems.append(f"{name} (node): licence '{licence}' is not permitted")
+        elif not permitted(licence) and licence not in register.build_tool_licences:
+            problems.append(f"{name} (node): build-tool licence '{licence}' is not accepted")
+    for name in sorted(set(register.node_licences) - shipped):
+        problems.append(f"{name} (node): listed in LICENSES.md but not shipped")
+    return problems
 
 
 def locked_packages(lock_text: str) -> set[str]:
@@ -125,10 +182,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, default=Path("uv.lock"))
     parser.add_argument("--register", type=Path, default=Path("LICENSES.md"))
+    parser.add_argument("--npm-lock", type=Path, action="append", default=[])
     args = parser.parse_args(argv)
-    problems = check(
-        locked_packages(args.lock.read_text()), parse_register(args.register.read_text())
-    )
+    register = parse_register(args.register.read_text())
+    problems = check(locked_packages(args.lock.read_text()), register)
+    for npm_lock in args.npm_lock:
+        problems += check_node(node_packages(npm_lock.read_text()), register)
     for problem in problems:
         print(f"licence check: {problem}", file=sys.stderr)
     if not problems:
