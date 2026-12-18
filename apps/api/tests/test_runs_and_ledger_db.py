@@ -34,6 +34,7 @@ async def _create(
             "project": "demo",
             "title": "Reminder",
             "ticket": TICKET if ticket is None else ticket,
+            "start": False,
         },
         headers=headers,
     )
@@ -78,7 +79,7 @@ async def test_repeating_a_request_with_the_same_key_creates_one_run(
     client: httpx.AsyncClient,
 ) -> None:
     key = f"key-{uuid4()}"
-    body = {"tracker_key": "DEMO-2", "project": "demo", "ticket": {}}
+    body = {"tracker_key": "DEMO-2", "project": "demo", "ticket": {}, "start": False}
     first, second, third = await asyncio.gather(
         *(client.post("/runs", json=body, headers={"Idempotency-Key": key}) for _ in range(3))
     )

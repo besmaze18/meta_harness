@@ -19,36 +19,61 @@ checkpointer may be imported.
 | asyncpg | Apache-2.0 | runtime |
 | boto3 | Apache-2.0 | runtime |
 | botocore | Apache-2.0 | runtime |
-| certifi | MPL-2.0 | dev |
+| certifi | MPL-2.0 | runtime |
+| charset-normalizer | MIT | runtime |
 | click | BSD-3-Clause | runtime |
 | colorama | BSD-3-Clause | dev |
+| distro | Apache-2.0 | runtime |
 | fastapi | MIT | runtime |
 | h11 | MIT | runtime |
-| httpcore | BSD-3-Clause | dev |
-| httpx | BSD-3-Clause | dev |
+| httpcore | BSD-3-Clause | runtime |
+| httpcore2 | BSD-3-Clause | runtime |
+| httpx | BSD-3-Clause | runtime |
+| httpx2 | BSD-3-Clause | runtime |
+| httpx2-jsfetch | BSD-3-Clause | runtime |
 | idna | BSD-3-Clause | runtime |
 | iniconfig | MIT | dev |
 | jmespath | MIT | runtime |
+| jsonpatch | BSD-3-Clause | runtime |
+| jsonpointer | BSD-3-Clause | runtime |
+| langchain-core | MIT | runtime |
+| langchain-protocol | MIT | runtime |
+| langgraph | MIT | runtime |
+| langgraph-checkpoint | MIT | runtime |
+| langgraph-prebuilt | MIT | runtime |
+| langgraph-sdk | MIT | runtime |
+| langsmith | MIT | runtime |
+| meteorjson | MPL-2.0 AND (Apache-2.0 OR MIT) | runtime |
 | nodeenv | BSD-3-Clause | dev |
 | opentelemetry-api | Apache-2.0 | runtime |
-| packaging | Apache-2.0 OR BSD-2-Clause | dev |
+| ormsgpack | Apache-2.0 OR MIT | runtime |
+| packaging | Apache-2.0 OR BSD-2-Clause | runtime |
 | pluggy | MIT | dev |
 | pydantic | MIT | runtime |
 | pydantic-core | MIT | runtime |
 | pygments | BSD-2-Clause | dev |
-| pyyaml | MIT | runtime |
 | pyright | MIT | dev |
 | pytest | MIT | dev |
 | pytest-asyncio | Apache-2.0 | dev |
 | python-dateutil | BSD-3-Clause | runtime |
+| pyyaml | MIT | runtime |
+| requests | Apache-2.0 | runtime |
+| requests-toolbelt | Apache-2.0 | runtime |
 | ruff | MIT | dev |
 | s3transfer | Apache-2.0 | runtime |
+| sniffio | Apache-2.0 OR MIT | runtime |
 | starlette | BSD-3-Clause | runtime |
+| tenacity | Apache-2.0 | runtime |
+| truststore | MIT | runtime |
 | typing-extensions | PSF-2.0 | runtime |
 | typing-inspection | MIT | runtime |
 | tzdata | Apache-2.0 | runtime |
 | urllib3 | MIT | runtime |
+| uuid-utils | BSD-3-Clause | runtime |
 | uvicorn | BSD-3-Clause | runtime |
+| websockets | BSD-3-Clause | runtime |
+| xxhash | BSD-2-Clause | runtime |
+| zstandard | BSD-3-Clause | runtime |
 
 ## Accepted exceptions
 
@@ -57,7 +82,8 @@ Packages whose licence is outside the permitted list. Each needs the owner's agr
 | Package | Licence | Why it is accepted |
 |---|---|---|
 | typing-extensions | PSF-2.0 | Permissive, BSD-style; required by FastAPI and Pydantic. Owner to confirm |
-| certifi | MPL-2.0 | Test-only (pulled in by the HTTP test client), used unmodified, not in a shipped image. Owner to confirm |
+| certifi | MPL-2.0 | CA certificate bundle, required by the HTTP clients that LangGraph's dependencies pull in; used unmodified. Owner to confirm |
+| meteorjson | MPL-2.0 AND (Apache-2.0 OR MIT) | JSON library required by LangGraph's client packages; used unmodified. Owner to confirm |
 
 ## Node packages
 

@@ -27,7 +27,7 @@
 | Service | Responsibility | Built on |
 |---|---|---|
 | `api` | REST API, webhooks, approvals, registry index, server-sent events for the run view | Python, FastAPI |
-| `orchestrator` | Compiles workflow definitions to graphs; executes, checkpoints, interrupts, resumes | LangGraph library |
+| `orchestrator` | Compiles workflow definitions to graphs; executes, checkpoints, interrupts, resumes | LangGraph library; our own checkpoint saver on asyncpg |
 | `runner` | Owns sandbox jobs: clones the repository, creates the sandbox, generates the kit, drives the harness adapter, captures evidence and transcript, pushes the branch | Python; Docker or Kubernetes Jobs through the Sandbox port |
 | `portal` | The nine modules in the spec | React, TypeScript |
 | `gateway` | Keys, routing, fallback, budgets and logs for model calls it carries | LiteLLM by default, pinned by digest; replaceable behind the Models port (spec §13) |
@@ -167,7 +167,7 @@ Model names live only in assignment tables and presets.
 | `sandbox_job` | Idempotency key, run, stage, attempt, status, sandbox reference, started / ended |
 | `side_effect` | Idempotency key, connector, operation, external reference, status |
 
-Checkpoints use the library's own Postgres tables. `ledger_event` rows are never updated or deleted. The hash chain is per run: each row stores the hash of the previous row of the same run, so concurrent runs do not serialise on one chain and an export can prove a run's chain is intact. When a run ends, its final hash is written as an anchor row on a global chain (`run_id` null), which fixes the order of completed runs.
+Checkpoints are stored by our own saver in the `checkpoint` and `checkpoint_write` tables (A19). `ledger_event` rows are never updated or deleted. The hash chain is per run: each row stores the hash of the previous row of the same run, so concurrent runs do not serialise on one chain and an export can prove a run's chain is intact. When a run ends, its final hash is written as an anchor row on a global chain (`run_id` null), which fixes the order of completed runs.
 
 ## 9. Repositories
 
@@ -263,4 +263,5 @@ Known weakness in v1: the Kiro key is one shared secret, not a per-run credentia
 | A15 | SeaweedFS is the S3-compatible store in the Compose stack | MinIO and Garage are AGPL, outside the permitted licences |
 | A16 | Registry entries are signed with cosign and a held key pair, not keyless | Works without internet access |
 | A17 | The ledger hash chain is per run, with a global anchor row at run end | One global chain would serialise every write |
+| A19 | The Postgres checkpoint saver is our own, on asyncpg (owner, 18 Dec) | The upstream saver depends on psycopg, which is LGPL-3.0 |
 | A18 | Until T06 the factory repository is the `factory/` folder of the code repository | One repository to start; it is split out when the governance pipeline needs its own |

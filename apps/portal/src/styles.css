@@ -153,8 +153,21 @@ td.key {
   border-radius: 999px;
   border: 1px solid var(--line);
   font-size: 12px;
-  text-transform: capitalize;
+  white-space: nowrap;
   color: var(--muted);
+}
+
+.status-awaiting_approval {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.status-error,
+.status-failed,
+.status-rejected {
+  border-color: #c0392b;
+  color: #8e2a1f;
 }
 
 .notice {

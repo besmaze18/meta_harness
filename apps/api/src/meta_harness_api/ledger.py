@@ -119,7 +119,17 @@ def _event(row: Record) -> LedgerEvent:
     )
 
 
-async def _lock_chain(conn: Conn, chain_id: str) -> None:
+async def has_event(conn: Conn, chain_id: str, dedupe_key: str) -> bool:
+    return bool(
+        await conn.fetchval(
+            "SELECT 1 FROM ledger_event WHERE chain_id = $1 AND dedupe_key = $2",
+            chain_id,
+            dedupe_key,
+        )
+    )
+
+
+async def lock_chain(conn: Conn, chain_id: str) -> None:
     """Writers to one chain take turns; other chains are not blocked."""
     if not conn.is_in_transaction():
         raise RuntimeError("ledger writes must run inside a transaction")
@@ -133,9 +143,22 @@ async def append(
     run_id: UUID | None,
     kind: str,
     payload: JsonObject,
+    dedupe_key: str | None = None,
 ) -> LedgerEvent:
-    """Append one event. Call inside the transaction that makes the change it records."""
-    await _lock_chain(conn, chain_id)
+    """Append one event. Call inside the transaction that makes the change it records.
+
+    With a `dedupe_key`, a second append with the same key on the same chain
+    writes nothing and returns the first event.
+    """
+    await lock_chain(conn, chain_id)
+    if dedupe_key is not None:
+        existing = await conn.fetchrow(
+            "SELECT * FROM ledger_event WHERE chain_id = $1 AND dedupe_key = $2",
+            chain_id,
+            dedupe_key,
+        )
+        if existing is not None:
+            return _event(existing)
     head = await conn.fetchrow(
         "SELECT chain_seq, hash, sealed FROM ledger_chain_head WHERE chain_id = $1", chain_id
     )
@@ -156,8 +179,8 @@ async def append(
     digest = content.digest()
     row = await conn.fetchrow(
         "INSERT INTO ledger_event "
-        "(chain_id, chain_seq, run_id, kind, payload, created_at, prev_hash, hash) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
+        "(chain_id, chain_seq, run_id, kind, payload, created_at, prev_hash, hash, dedupe_key) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *",
         content.chain_id,
         content.chain_seq,
         content.run_id,
@@ -166,6 +189,7 @@ async def append(
         content.created_at,
         content.prev_hash,
         digest,
+        dedupe_key,
     )
     await conn.execute(
         "INSERT INTO ledger_chain_head (chain_id, chain_seq, hash) VALUES ($1, $2, $3) "
@@ -224,7 +248,7 @@ async def anchor_run(conn: Conn, run_id: UUID) -> LedgerEvent:
     that does not verify is not anchored.
     """
     chain_id = run_chain(run_id)
-    await _lock_chain(conn, chain_id)
+    await lock_chain(conn, chain_id)
     existing = await read_anchor(conn, run_id)
     if existing is not None:
         return existing

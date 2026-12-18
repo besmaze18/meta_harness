@@ -15,6 +15,7 @@ class Settings:
     s3_bucket: str
     s3_region: str
     branding_file: str
+    workflow_file: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -32,4 +33,5 @@ class Settings:
             s3_bucket=env.get("S3_BUCKET", "artefacts"),
             s3_region=env.get("S3_REGION", "us-east-1"),
             branding_file=env.get("BRANDING_FILE", "factory/branding.yaml"),
+            workflow_file=env.get("WORKFLOW_FILE", "factory/workflows/feature.yaml"),
         )

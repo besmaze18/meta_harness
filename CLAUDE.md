@@ -18,7 +18,7 @@ A governed control plane above coding-agent harnesses: tracker ticket → gated 
 6. **Idempotent stages.** Artefacts are keyed by run, stage and version; a resumed run repeats no side effect.
 7. **Credentials stay in the control plane.** The runner clones before the harness starts and pushes after it exits. A sandbox receives a run-scoped gateway key, or the harness key where the vendor requires one, and nothing else.
 8. **Stub harness in every test.** A slice ships with a test that drives it through the stub adapter.
-9. **Permissive licences only.** MIT, Apache-2.0, BSD, PostgreSQL. Add each new dependency to `LICENSES.md`. AGPL services are out too, so local object storage is SeaweedFS, not MinIO. Proprietary harness binaries are installed at image build from the vendor's installer. From LangGraph, import the `langgraph` library and its Postgres checkpointer only.
+9. **Permissive licences only.** MIT, Apache-2.0, BSD, PostgreSQL. Add each new dependency to `LICENSES.md`. AGPL services are out too, so local object storage is SeaweedFS, not MinIO. Proprietary harness binaries are installed at image build from the vendor's installer. From LangGraph, import the `langgraph` library and its checkpoint interface only; the Postgres checkpoint saver is our own, on asyncpg, because the upstream one needs an LGPL driver.
 10. **White-label.** Product name, logo and colours come from `branding.yaml`; interface strings name no upstream project.
 11. **Sandbox work is a job.** A node starts or attaches to a job by idempotency key and waits. Record each connector write in `side_effect` before sending it.
 12. **Hold-outs live in object storage.** They reach a sandbox only at the Test stage; a failure returns scenario names.

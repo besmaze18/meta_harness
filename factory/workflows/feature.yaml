@@ -1,0 +1,30 @@
+# The feature lane (SPEC section 4). Compiled to a graph at start-up.
+# kind: the stage's node kind (ARCHITECTURE section 4).
+# approval: "always", or a list of risk classes that need a person.
+name: feature
+stages:
+  - id: intake
+    kind: rule
+  - id: intent
+    kind: agent
+    gate: G1
+    approval: always
+  - id: spec
+    kind: agent
+    gate: G3
+    approval:
+      risk_classes: [R2]
+  - id: build
+    kind: agent
+    gate: G4
+  - id: review
+    kind: agent
+    gate: G5
+    approval: always
+  - id: test
+    kind: tool
+    gate: G6
+  - id: deploy
+    kind: tool
+    gate: G7
+    approval: always

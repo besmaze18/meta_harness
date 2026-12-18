@@ -7,10 +7,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from meta_harness_orchestrator import Orchestrator, load_workflow
+from meta_harness_orchestrator.checkpoint_postgres import AsyncpgSaver
+
 from . import db, runs
 from .branding import Branding, load_branding
 from .config import Settings
 from .health import Check, ensure_bucket, object_store_check, postgres_check, run_checks
+from .recorder import LedgerRecorder
 
 
 def create_app(
@@ -29,12 +33,18 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         await db.migrate(settings.migration_database_url, settings.runtime_db_role)
-        app.state.pool = await db.create_pool(settings.database_url)
+        pool = app.state.pool = await db.create_pool(settings.database_url)
+        orchestrator = app.state.orchestrator = Orchestrator(
+            load_workflow(Path(settings.workflow_file)), LedgerRecorder(pool), AsyncpgSaver(pool)
+        )
         try:
             await ensure_bucket(settings)
+            # Runs that were mid-flight when the last process stopped carry on.
+            await orchestrator.recover(await runs.interrupted_run_ids(pool))
             yield
         finally:
-            await app.state.pool.close()
+            await orchestrator.close()
+            await pool.close()
 
     app = FastAPI(title="api", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.include_router(runs.router)

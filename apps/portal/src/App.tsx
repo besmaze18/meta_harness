@@ -12,6 +12,11 @@ function applyBranding(branding: Branding): void {
   style.setProperty("--text", branding.colours.text);
 }
 
+function label(value: string): string {
+  const words = value.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
@@ -89,6 +94,7 @@ export function App() {
                 <th scope="col">Title</th>
                 <th scope="col">Project</th>
                 <th scope="col">Risk class</th>
+                <th scope="col">Stage</th>
                 <th scope="col">Status</th>
                 <th scope="col">Started</th>
               </tr>
@@ -100,8 +106,9 @@ export function App() {
                   <td>{run.title ?? "—"}</td>
                   <td>{run.project}</td>
                   <td>{run.risk_class ?? "Not classified"}</td>
+                  <td>{run.current_stage ? label(run.current_stage) : "—"}</td>
                   <td>
-                    <span className={`status status-${run.status}`}>{run.status}</span>
+                    <span className={`status status-${run.status}`}>{label(run.status)}</span>
                   </td>
                   <td>{formatTime(run.created_at)}</td>
                 </tr>

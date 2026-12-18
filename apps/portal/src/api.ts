@@ -11,6 +11,7 @@ export interface Run {
   title: string | null;
   risk_class: string | null;
   status: string;
+  current_stage: string | null;
   created_at: string;
 }
 

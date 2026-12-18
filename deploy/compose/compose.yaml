@@ -48,6 +48,7 @@ services:
       S3_SECRET_KEY: harness-secret
       S3_BUCKET: artefacts
       BRANDING_FILE: /factory/branding.yaml
+      WORKFLOW_FILE: /factory/workflows/feature.yaml
     ports: ["8000:8000"]
     read_only: true
     volumes: ["../../factory:/factory:ro"]

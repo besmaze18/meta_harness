@@ -7,12 +7,22 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from meta_harness_orchestrator import (
+    Decision,
+    DecisionKind,
+    NoPendingApprovalError,
+    Orchestrator,
+    RunBusyError,
+    RunStatus,
+    StaleApprovalError,
+)
+
 from . import ledger
 from .db import Conn, Pool, Record
 
 router = APIRouter()
 
-STATUS_CREATED = "created"
+STATUS_CREATED = str(RunStatus.CREATED)
 
 
 class RunCreate(BaseModel):
@@ -20,6 +30,16 @@ class RunCreate(BaseModel):
     project: str = Field(min_length=1, max_length=200)
     title: str | None = Field(default=None, max_length=500)
     ticket: dict[str, Any] = Field(default_factory=dict)
+    start: bool = True  # false creates the record only; POST /runs/{id}/start begins it
+
+
+class DecisionBody(BaseModel):
+    """One of the four decisions on the run's pending approval (FR-04)."""
+
+    approval_id: str = Field(min_length=1, max_length=200)
+    decision: DecisionKind
+    actor: str = Field(min_length=1, max_length=200)
+    comment: str = Field(default="", max_length=5000)
 
 
 class Run(BaseModel):
@@ -29,11 +49,26 @@ class Run(BaseModel):
     title: str | None
     risk_class: str | None
     status: str
+    current_stage: str | None
     created_at: datetime
 
 
 def _pool(request: Request) -> Pool:
     return request.app.state.pool
+
+
+def _orchestrator(request: Request) -> Orchestrator:
+    return request.app.state.orchestrator
+
+
+async def interrupted_run_ids(pool: Pool) -> list[str]:
+    """Runs a stopped process left unfinished and not waiting on a person."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT id FROM run WHERE status = ANY($1::text[]) ORDER BY created_at",
+            [str(RunStatus.RUNNING), str(RunStatus.ERROR)],
+        )
+    return [str(r["id"]) for r in rows]
 
 
 def _run(row: Record) -> Run:
@@ -98,6 +133,53 @@ async def create_run(
             kind="run.status_changed",
             payload={"from": None, "to": STATUS_CREATED},
         )
+    if body.start:
+        await _orchestrator(request).start(str(run_id), body.ticket)
+    return _run(row)
+
+
+@router.post("/runs/{run_id}/start", status_code=202)
+async def start_run(run_id: UUID, request: Request) -> Run:
+    """Begin the workflow of a run that was created without starting."""
+    async with _pool(request).acquire() as conn:
+        row = await _fetch_run(conn, run_id)
+    if row["status"] != STATUS_CREATED:
+        raise HTTPException(status_code=409, detail=f"run is {row['status']}, not created")
+    try:
+        await _orchestrator(request).start(str(run_id), row["ticket"])
+    except RunBusyError:
+        raise HTTPException(status_code=409, detail="run is already starting") from None
+    return _run(row)
+
+
+@router.get("/runs/{run_id}/approval")
+async def pending_approval(run_id: UUID, request: Request) -> dict[str, Any]:
+    """The review packet the run is waiting on."""
+    async with _pool(request).acquire() as conn:
+        await _fetch_run(conn, run_id)
+    packet = await _orchestrator(request).pending_approval(str(run_id))
+    if packet is None:
+        raise HTTPException(status_code=404, detail="run is not waiting for a decision")
+    return packet
+
+
+@router.post("/runs/{run_id}/approval", status_code=202)
+async def decide(run_id: UUID, body: DecisionBody, request: Request) -> Run:
+    """Record a decision and resume the run. The run carries on in the background."""
+    try:
+        decision = Decision.model_validate(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    async with _pool(request).acquire() as conn:
+        row = await _fetch_run(conn, run_id)
+    try:
+        await _orchestrator(request).decide(str(run_id), decision)
+    except NoPendingApprovalError:
+        raise HTTPException(status_code=409, detail="run is not waiting for a decision") from None
+    except StaleApprovalError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except RunBusyError:
+        raise HTTPException(status_code=409, detail="run is being worked on") from None
     return _run(row)
 
 

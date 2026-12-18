@@ -19,7 +19,17 @@ curl -X POST localhost:8000/runs -H 'content-type: application/json' \
   -d '{"tracker_key": "DEMO-1", "project": "demo", "title": "First run", "ticket": {}}'
 ```
 
-It appears in the portal, and `GET /runs/{id}/audit-export` returns its ledger with a chain check.
+The run starts at once and pauses at its first approval. It appears in the portal, and
+`GET /runs/{id}/audit-export` returns its ledger with a chain check. To decide the approval:
+
+```sh
+curl localhost:8000/runs/<run id>/approval          # the review packet, with its approval_id
+curl -X POST localhost:8000/runs/<run id>/approval -H 'content-type: application/json' \
+  -d '{"approval_id": "intent:1", "decision": "approve", "actor": "you@example.test"}'
+```
+
+The four decisions are `approve`, `request_changes`, `send_upstream` and `reject`; all but
+`approve` need a `comment`. Stages are placeholders until the later tickets fill them in.
 
 ## Develop
 
