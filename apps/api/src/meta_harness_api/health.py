@@ -4,6 +4,7 @@ A check is an async callable that raises when its dependency is unreachable.
 """
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -13,6 +14,8 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from .config import Settings
+
+logger = logging.getLogger(__name__)
 
 Check = Callable[[], Awaitable[None]]
 
@@ -46,7 +49,7 @@ def _s3_client(settings: Settings) -> Any:
     )
 
 
-def _ensure_bucket(settings: Settings) -> None:
+def _create_bucket_if_missing(settings: Settings) -> None:
     client = _s3_client(settings)
     try:
         client.head_bucket(Bucket=settings.s3_bucket)
@@ -56,11 +59,22 @@ def _ensure_bucket(settings: Settings) -> None:
         client.create_bucket(Bucket=settings.s3_bucket)
 
 
+async def ensure_bucket(settings: Settings) -> bool:
+    """Create the artefact bucket at start-up. A store that is down is left to /health."""
+    try:
+        await asyncio.to_thread(_create_bucket_if_missing, settings)
+    except Exception:  # noqa: BLE001 - start-up continues; /health reports it
+        logger.warning("object store not ready at start-up", exc_info=True)
+        return False
+    return True
+
+
 def object_store_check(settings: Settings) -> Check:
-    """Passes when the artefact bucket exists, creating it on first use."""
+    """Passes when the artefact bucket exists. Reads only."""
 
     async def check() -> None:
-        await asyncio.to_thread(_ensure_bucket, settings)
+        client = _s3_client(settings)
+        await asyncio.to_thread(client.head_bucket, Bucket=settings.s3_bucket)
 
     return check
 

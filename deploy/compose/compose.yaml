@@ -10,7 +10,10 @@ services:
       POSTGRES_PASSWORD: harness
       POSTGRES_DB: harness
     ports: ["5432:5432"]
-    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Creates the runtime role on a fresh volume (run `down -v` to recreate).
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-runtime-role.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U harness -d harness"]
       interval: 2s
@@ -36,7 +39,10 @@ services:
       context: ../..
       dockerfile: apps/api/Dockerfile
     environment:
-      DATABASE_URL: postgresql://harness:harness@postgres:5432/harness
+      # The service runs as harness_app, which cannot change or remove ledger rows.
+      DATABASE_URL: postgresql://harness_app:harness-app@postgres:5432/harness
+      MIGRATION_DATABASE_URL: postgresql://harness:harness@postgres:5432/harness
+      RUNTIME_DB_ROLE: harness_app
       S3_ENDPOINT_URL: http://object-store:8333
       S3_ACCESS_KEY: harness
       S3_SECRET_KEY: harness-secret

@@ -31,7 +31,9 @@ uv run python tools/check_licences.py --npm-lock apps/portal/package-lock.json  
 uv run pytest                           # unit tests
 # against the Compose stack
 API_BASE_URL=http://localhost:8000 \
-  DATABASE_URL=postgresql://harness:harness@localhost:5432/harness uv run pytest
+  DATABASE_URL=postgresql://harness_app:harness-app@localhost:5432/harness \
+  MIGRATION_DATABASE_URL=postgresql://harness:harness@localhost:5432/harness \
+  RUNTIME_DB_ROLE=harness_app uv run pytest
 (cd apps/portal && npm ci && PORTAL_URL=http://localhost:8080 npx playwright test)
 ```
 

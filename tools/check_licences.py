@@ -5,8 +5,10 @@ Rules (CLAUDE.md invariant 9):
 - its licence is MIT, Apache-2.0, BSD or PostgreSQL, or the package has a row
   in the "Accepted exceptions" table;
 - nothing on the deny list is locked (the LangGraph Agent Server package);
-- the licence a package declares in its own metadata is not copyleft or
-  source-available unless the package is an accepted exception;
+- the licence a package declares in its own metadata is permitted too, and
+  agrees with its register row, unless the package is an accepted exception
+  (a package not installed on this platform cannot be cross-checked);
+- a dependency from git, a URL or a path counts like any other;
 - the register holds no row for a package that is no longer locked.
 
 Node packages (package-lock.json, which records each package's licence):
@@ -39,11 +41,29 @@ ALLOWED = {
 }
 # The Agent Server package and its runtime are Elastic License 2.0.
 DENIED_PACKAGES = {"langgraph-api", "langgraph-runtime-inmem"}
-RESTRICTED = re.compile(
-    r"\b(AGPL|LGPL|GPL|SSPL|BUSL|MPL|EPL|CDDL|EUPL)\b"
-    r"|Elastic|Commons Clause|Business Source|Mozilla Public|General Public|Server Side",
-    re.IGNORECASE,
-)
+# Free-text licence fields and trove classifiers, mapped to SPDX identifiers.
+# Anything not listed here stays as written and is therefore not permitted.
+ALIASES = {
+    "mit": "MIT",
+    "mit license": "MIT",
+    "apache-2.0": "Apache-2.0",
+    "apache 2.0": "Apache-2.0",
+    "apache license 2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0",
+    "apache software license": "Apache-2.0",
+    "bsd": "BSD-3-Clause",
+    "bsd license": "BSD-3-Clause",
+    "bsd-3-clause": "BSD-3-Clause",
+    "bsd-2-clause": "BSD-2-Clause",
+    "postgresql": "PostgreSQL",
+    "postgresql license": "PostgreSQL",
+    "mpl-2.0": "MPL-2.0",
+    "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
+    "psf-2.0": "PSF-2.0",
+    "python software foundation license": "PSF-2.0",
+    "isc": "ISC",
+    "isc license (iscl)": "ISC",
+}
 
 
 @dataclass(frozen=True)
@@ -112,8 +132,6 @@ def check_node(packages: list[NodePackage], register: Register) -> list[str]:
         name, licence = package.name, package.licence
         if not licence:
             problems.append(f"{name} (node): no licence recorded in the lock file")
-        elif RESTRICTED.search(licence) and licence not in register.build_tool_licences:
-            problems.append(f"{name} (node): licence '{licence}' is not permitted")
         elif package.ships:
             shipped.add(name)
             if name not in register.node_licences:
@@ -129,26 +147,61 @@ def check_node(packages: list[NodePackage], register: Register) -> list[str]:
 
 def locked_packages(lock_text: str) -> set[str]:
     lock = tomllib.loads(lock_text)
+    # Workspace members are ours; everything else, from any source, is a dependency.
     return {
-        normalise(p["name"]) for p in lock.get("package", []) if "registry" in p.get("source", {})
+        normalise(p["name"])
+        for p in lock.get("package", [])
+        if not ({"editable", "virtual"} & p.get("source", {}).keys())
     }
 
 
+def _alternatives(expression: str) -> list[frozenset[str]]:
+    """An SPDX expression as OR-alternatives, each a set of AND-ed licences."""
+    return [
+        frozenset(part.strip(" ()") for part in re.split(r"\s+AND\s+", alternative))
+        for alternative in re.split(r"\s+OR\s+", expression)
+    ]
+
+
 def permitted(expression: str) -> bool:
-    """True when at least one alternative of an OR expression is allowed."""
-    alternatives = [a.strip(" ()") for a in re.split(r"\s+OR\s+", expression)]
-    return any(a in ALLOWED for a in alternatives)
+    """True when at least one alternative consists only of allowed licences."""
+    return any(alternative <= ALLOWED for alternative in _alternatives(expression))
+
+
+def _family(expression: str) -> set[frozenset[str]]:
+    """For comparing two expressions: BSD variants count as one licence."""
+    return {
+        frozenset("BSD" if p.startswith("BSD-") else p for p in alternative)
+        for alternative in _alternatives(expression)
+    }
+
+
+def _spdx(text: str) -> str:
+    first_line = text.strip().splitlines()[0].strip() if text.strip() else ""
+    return ALIASES.get(first_line.lower(), first_line[:80])
 
 
 def declared_licence(name: str) -> str | None:
-    """What the installed package says about itself, if it is installed."""
+    """The licence an installed package declares, as an SPDX expression where known.
+
+    None when the package is not installed here or declares nothing.
+    """
     try:
         meta = importlib.metadata.metadata(name)
     except importlib.metadata.PackageNotFoundError:
         return None
-    parts = [meta.get("License-Expression") or "", (meta.get("License") or "")[:200]]
-    parts += [c for c in meta.get_all("Classifier") or [] if c.startswith("License")]
-    return " ".join(p for p in parts if p) or None
+    if expression := meta.get("License-Expression"):
+        return expression
+    classifiers = [
+        _spdx(c.rsplit("::", 1)[-1])
+        for c in meta.get_all("Classifier") or []
+        if c.startswith("License ::")
+    ]
+    if classifiers:
+        return " OR ".join(sorted(set(classifiers)))
+    if text := meta.get("License"):
+        return _spdx(text)
+    return None
 
 
 def check(
@@ -169,8 +222,12 @@ def check(
         if not permitted(licence) and not excepted:
             problems.append(f"{name}: licence '{licence}' is not permitted")
         own = declared(name)
-        if own and RESTRICTED.search(own) and not excepted:
-            problems.append(f"{name}: its own metadata declares '{own.strip()[:80]}'")
+        if own is None or excepted:
+            continue
+        if not permitted(own):
+            problems.append(f"{name}: its own metadata declares '{own}', which is not permitted")
+        elif _family(own) != _family(licence):
+            problems.append(f"{name}: LICENSES.md says '{licence}' but it declares '{own}'")
     for name in sorted(set(register.licences) - locked):
         problems.append(f"{name}: listed in LICENSES.md but no longer a dependency")
     for name in sorted(register.exceptions - set(register.licences)):

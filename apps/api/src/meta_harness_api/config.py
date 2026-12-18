@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Settings:
-    database_url: str
+    database_url: str  # the runtime role the service connects as
+    migration_database_url: str  # the owner role, used only to migrate
+    runtime_db_role: str | None  # granted its rights after migrating, when set
     s3_endpoint_url: str
     s3_access_key: str
     s3_secret_key: str
@@ -17,10 +19,13 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         env = os.environ
+        database_url = env.get(
+            "DATABASE_URL", "postgresql://harness_app:harness-app@localhost:5432/harness"
+        )
         return cls(
-            database_url=env.get(
-                "DATABASE_URL", "postgresql://harness:harness@localhost:5432/harness"
-            ),
+            database_url=database_url,
+            migration_database_url=env.get("MIGRATION_DATABASE_URL", database_url),
+            runtime_db_role=env.get("RUNTIME_DB_ROLE") or None,
             s3_endpoint_url=env.get("S3_ENDPOINT_URL", "http://localhost:8333"),
             s3_access_key=env.get("S3_ACCESS_KEY", "harness"),
             s3_secret_key=env.get("S3_SECRET_KEY", "harness-secret"),

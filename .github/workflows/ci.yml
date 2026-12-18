@@ -63,7 +63,9 @@ jobs:
         run: uv run pytest -q
         env:
           API_BASE_URL: http://localhost:8000
-          DATABASE_URL: postgresql://harness:harness@localhost:5432/harness
+          DATABASE_URL: postgresql://harness_app:harness-app@localhost:5432/harness
+          MIGRATION_DATABASE_URL: postgresql://harness:harness@localhost:5432/harness
+          RUNTIME_DB_ROLE: harness_app
       - uses: actions/setup-node@v4
         with:
           node-version: 22

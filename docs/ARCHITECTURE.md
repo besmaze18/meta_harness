@@ -161,6 +161,7 @@ Model names live only in assignment tables and presets.
 | `gate_result` | Stage execution, gate, pass / fail, evidence URI |
 | `approval` | Run, gate, packet URI, decision, actor, comment, timestamp |
 | `ledger_event` | Append-only: every transition, model call, policy decision, connector side effect, human decision |
+| `ledger_chain_head` | Each chain's recorded length and last hash; `sealed` once the run is anchored |
 | `registry_entry` | Kind (skill, agent), name, version, digest, source commit, status |
 | `policy_decision` | Input digest, policy version, result |
 | `sandbox_job` | Idempotency key, run, stage, attempt, status, sandbox reference, started / ended |
@@ -233,6 +234,7 @@ Sandbox Jobs run in their own namespace with a default-deny NetworkPolicy. Egres
 - The only route to an environment is a reviewed PR to the config repo; the meta harness holds no cluster-admin credential for the target environment.
 - Hold-out tests live in object storage only, never in the repository or a branch. They run in a fresh sandbox at the Test stage; on failure only the verdict and scenario names return to Build.
 - Images, the gateway and harness versions are pinned by digest or exact version.
+- Two database roles. The owner role runs migrations. The services connect as a runtime role that can insert and read `ledger_event` but not update, delete or truncate it, and cannot disable its triggers. Each chain's head is recorded in `ledger_chain_head`, and a finished run's head is anchored on the global chain, so an export also detects removed trailing rows.
 
 Known weakness in v1: the Kiro key is one shared secret, not a per-run credential.
 

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from . import db, runs
 from .branding import Branding, load_branding
 from .config import Settings
-from .health import Check, object_store_check, postgres_check, run_checks
+from .health import Check, ensure_bucket, object_store_check, postgres_check, run_checks
 
 
 def create_app(
@@ -28,9 +28,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        await db.migrate(settings.migration_database_url, settings.runtime_db_role)
         app.state.pool = await db.create_pool(settings.database_url)
         try:
-            await db.migrate(app.state.pool)
+            await ensure_bucket(settings)
             yield
         finally:
             await app.state.pool.close()

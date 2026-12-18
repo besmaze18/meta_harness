@@ -10,8 +10,6 @@ from meta_harness_api.config import Settings
 from meta_harness_api.db import Conn
 from meta_harness_api.main import create_app
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
-
 
 @pytest.fixture
 async def client() -> AsyncIterator[httpx.AsyncClient]:
@@ -24,11 +22,26 @@ async def client() -> AsyncIterator[httpx.AsyncClient]:
         yield http
 
 
-@pytest.fixture
-async def conn() -> AsyncIterator[Conn]:
-    assert DATABASE_URL is not None
-    connection = await asyncpg.connect(DATABASE_URL)
+async def _connect(url: str) -> Conn:
+    connection = await asyncpg.connect(url)
     await db.init_connection(connection)
+    return connection
+
+
+@pytest.fixture
+async def app_conn() -> AsyncIterator[Conn]:
+    """A connection as the runtime role the service uses."""
+    connection = await _connect(os.environ["DATABASE_URL"])
+    try:
+        yield connection
+    finally:
+        await connection.close()
+
+
+@pytest.fixture
+async def owner_conn() -> AsyncIterator[Conn]:
+    """A connection as the table owner: what a database administrator could do."""
+    connection = await _connect(os.environ["MIGRATION_DATABASE_URL"])
     try:
         yield connection
     finally:

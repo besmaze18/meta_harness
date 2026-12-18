@@ -24,7 +24,7 @@ async def test_a_second_branding_file_rebrands_with_no_code_change(tmp_path: Pat
     assert body["name"] == "Citizen Delivery Hub"
     assert body["logo_text"] == "CD"
     assert body["colours"]["primary"] == "#aa3300"  # type: ignore[index]
-    assert body["colours"]["accent"] == "#2e8b57"  # type: ignore[index]
+    assert body["colours"]["accent"] == "#6b7280"  # type: ignore[index]
 
 
 async def test_missing_file_gives_neutral_defaults(tmp_path: Path) -> None:

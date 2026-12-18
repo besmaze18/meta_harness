@@ -11,8 +11,9 @@ _COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 class Colours(BaseModel):
-    primary: str = "#1f4e79"
-    accent: str = "#2e8b57"
+    # Neutral greys: an instance with no branding file shows no client's colours.
+    primary: str = "#374151"
+    accent: str = "#6b7280"
     background: str = "#f5f6f8"
     text: str = "#1b1f24"
 
