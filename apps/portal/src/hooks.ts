@@ -50,6 +50,9 @@ export function navigate(route: string): void {
 
 const ACTOR_KEY = "portal.actor";
 
+/** The name typed under "Acting as", read at the moment it is needed. */
+export const currentActor = () => (window.localStorage.getItem(ACTOR_KEY) ?? "").trim();
+
 /** Who is acting. Typed in by the person until sign-in arrives. */
 export function useActor(): [string, (name: string) => void] {
   const [actor, setActor] = useState(() => window.localStorage.getItem(ACTOR_KEY) ?? "");

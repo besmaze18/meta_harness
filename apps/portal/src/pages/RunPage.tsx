@@ -91,6 +91,13 @@ function Evidence({ runId, stage, attempt }: { runId: string; stage: string; att
   );
 }
 
+/** "group:payments" as words. The key itself is never sent to the browser. */
+function keyText(scope: string | undefined): string {
+  if (!scope || scope === "shared") return "Shared key";
+  const [kind, ...rest] = scope.split(":");
+  return `Key for ${kind} ${rest.join(":")}`;
+}
+
 interface OutputProps {
   output: AgentOutput;
   workflow: Workflow;
@@ -132,6 +139,10 @@ function Output({ output, workflow, agentTitle }: OutputProps) {
           <div>
             <dt>Provider</dt>
             <dd>{label(output.provider)}</dd>
+          </div>
+          <div>
+            <dt>Key used</dt>
+            <dd>{keyText(output.key_scope)}</dd>
           </div>
           <div>
             <dt>Tokens in, out</dt>
@@ -219,6 +230,7 @@ export function RunPage({ runId, actor, onActor }: Props) {
           <p className="muted">
             {workflow.title ?? workflow.name} workflow. Started {formatTime(run.created_at)}. Risk
             class {run.risk_class ?? "not set yet"}.
+            {run.started_by ? ` Started by ${run.started_by}.` : ""}
           </p>
         </div>
         <div className="head-actions">

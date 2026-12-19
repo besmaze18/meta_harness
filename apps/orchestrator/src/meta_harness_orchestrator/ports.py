@@ -69,6 +69,7 @@ class AgentOutput(BaseModel):
     usage: dict[str, Any] = Field(default_factory=lambda: {})
     latency_ms: int = 0
     error: str | None = None  # why there is no answer, when there is none
+    key_scope: str = "shared"  # whose key paid for the call; never the key itself
 
 
 class AgentPort(Protocol):

@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type Connector, type Workflow, api } from "../api";
-import { navigate } from "../hooks";
+import { currentActor, navigate } from "../hooks";
 import { PlayIcon } from "./icons";
 
 /** Start a run from a ticket typed in here. The tracker backlog replaces this later. */
@@ -100,6 +100,7 @@ export function StartRunDialog({ open, onClose, workflow: preset }: Props) {
         tracker_key: trackerKey.trim(),
         project: project.trim() || "demo",
         workflow,
+        ...(currentActor() ? { started_by: currentActor() } : {}),
         title: title.trim(),
         ticket: { summary: title.trim(), description: description.trim(), risk_class: riskClass },
       });

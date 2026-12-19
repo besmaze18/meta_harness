@@ -397,3 +397,129 @@ async def test_logs_can_be_filtered_by_run_kind_and_text() -> None:
         assert "model.call" in (await client.get("/logs/kinds")).json()
         changes = (await client.get("/logs", params={"kind": "catalog.", "q": agent})).json()
         assert changes["events"][0]["payload"]["action"] == "saved"
+
+
+async def _hosted_model(client: httpx.AsyncClient, api_key: str | None = "sk-shared") -> str:
+    name = _name("model")
+    body: dict[str, Any] = {
+        "title": "Hosted",
+        "provider": "openai_compatible",
+        "model_id": "big-1",
+        "base_url": "https://models.example.test/v1",
+    }
+    if api_key is not None:
+        body["api_key"] = api_key
+    await _put(client, f"/models/{name}", body)
+    return name
+
+
+async def test_a_run_uses_the_key_held_for_the_person_who_started_it(owner_conn: Any) -> None:
+    async with running_api() as (client, app):
+        transport = _chat_completions("big-1")
+        app.state.model_transport = transport
+        app.state.orchestrator._agents._transport = transport  # pyright: ignore[reportPrivateUsage]
+        model, agent = await _hosted_model(client), _name("agent")
+        await _put(client, f"/agents/{agent}", {"title": "Analyst", "model": model})
+        workflow = await _one_stage_workflow(client, agent)
+        dana, sam = f"{_name('dana')}@example.test", f"{_name('sam')}@example.test"
+        group = _name("payments")
+        await _put(client, f"/people/{dana}", {"role": "developer", "groups": [group]})
+        await _put(client, f"/people/{sam}", {"role": "developer"})
+        for scope, subject, key in (
+            ("role", "Developer", "sk-role"),
+            ("group", group, "sk-group"),
+        ):
+            body = {"scope": scope, "subject": subject, "api_key": key, "label": "team budget"}
+            await _put(client, f"/models/{model}/keys", body)
+
+        async def run_as(person: str | None) -> tuple[str, dict[str, Any]]:
+            before = len(transport.seen)  # type: ignore[attr-defined]
+            body = {"tracker_key": "KEY-1", "project": "demo", "workflow": workflow, "ticket": {}}
+            if person:
+                body["started_by"] = person
+            run_id = (await client.post("/runs", json=body)).json()["id"]
+            await _wait(client, run_id, "awaiting_approval")
+            (request,) = transport.seen[before:]  # type: ignore[attr-defined]
+            events = await _events(client, run_id)
+            (call,) = [e["payload"] for e in events if e["kind"] == "model.call"]
+            assert "sk-" not in json.dumps(events)
+            return request.headers["authorization"], call
+
+        # A group key is narrower than a role key; a person outside the group gets the role's.
+        auth, call = await run_as(dana)
+        assert auth == "Bearer sk-group" and call["key_scope"] == f"group:{group}"
+        auth, call = await run_as(sam)
+        assert auth == "Bearer sk-role" and call["key_scope"] == "role:Developer"
+        # Nobody named, or somebody with no key of their own: the shared key.
+        auth, call = await run_as(None)
+        assert auth == "Bearer sk-shared" and call["key_scope"] == "shared"
+        auth, call = await run_as("visitor@example.test")
+        assert auth == "Bearer sk-shared" and call["key_scope"] == "shared"
+
+        # A key for the person herself wins over both, and the test call can prove it.
+        mine = {"scope": "person", "subject": dana.upper(), "api_key": "sk-dana"}
+        await _put(client, f"/models/{model}/keys", mine)
+        result = (await client.post(f"/models/{model}/test", json={"as_person": dana})).json()
+        assert result["ok"] is True and result["key_scope"] == f"person:{dana.upper()}"
+        assert transport.seen[-1].headers["authorization"] == "Bearer sk-dana"  # type: ignore[attr-defined]
+
+        # Keys are listed without their value, stored sealed, and can be removed.
+        listed = await client.get(f"/models/{model}/keys")
+        assert "sk-" not in listed.text and len(listed.json()) == 3
+        stored = await owner_conn.fetch("SELECT secret FROM model_key WHERE model = $1", model)
+        assert all("sk-" not in row["secret"] for row in stored)
+        models = {m["name"]: m for m in (await client.get("/models")).json()}
+        assert models[model]["scoped_keys"] == 3
+        key_id = next(k["id"] for k in listed.json() if k["scope"] == "person")
+        assert (await client.delete(f"/models/{model}/keys/{key_id}")).status_code == 204
+        result = (await client.post(f"/models/{model}/test", json={"as_person": dana})).json()
+        assert result["key_scope"] == f"group:{group}"
+
+
+async def test_a_self_hosted_model_needs_no_key_and_lists_what_it_serves() -> None:
+    async with running_api() as (client, app):
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.url.path.endswith("/models"):
+                return httpx.Response(200, json={"data": [{"id": "qwen3"}, {"id": "llama4"}]})
+            body = {"model": "llama4", "choices": [{"message": {"content": "ready"}}]}
+            return httpx.Response(200, json=body)
+
+        app.state.model_transport = httpx.MockTransport(answer)
+        found = await client.post("/models/discover", json={"base_url": "http://gpu-box:11434/v1"})
+        assert found.json() == {"ok": True, "models": ["llama4", "qwen3"]}
+
+        name = _name("model")
+        body = {
+            "title": "Local",
+            "provider": "openai_compatible",
+            "model_id": "llama4",
+            "base_url": "http://gpu-box:11434/v1",
+            "settings": {"preset": "ollama"},
+        }
+        await _put(client, f"/models/{name}", body)
+        result = (await client.post(f"/models/{name}/test")).json()
+        assert result["ok"] is True and result["answered_model"] == "llama4"
+        assert all("authorization" not in request.headers for request in seen)
+
+
+async def test_a_gateway_virtual_key_is_sent_as_the_bearer_token_and_lists_its_models() -> None:
+    async with running_api() as (client, app):
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.headers.get("authorization") != "Bearer sk-virtual-1":
+                return httpx.Response(401, json={"error": "no"})
+            return httpx.Response(200, json={"data": [{"id": "team-fast"}]})
+
+        app.state.model_transport = httpx.MockTransport(answer)
+        name = await _hosted_model(client, "sk-virtual-1")
+        # With no key typed, discovery uses the saved model's key.
+        body = {"base_url": "http://gateway:4000", "model": name}
+        assert (await client.post("/models/discover", json=body)).json()["models"] == ["team-fast"]
+        refused = (await client.post("/models/discover", json={**body, "api_key": "sk-x"})).json()
+        assert refused == {"ok": False, "error": "the endpoint answered 401", "models": []}
+        assert str(seen[0].url) == "http://gateway:4000/models"

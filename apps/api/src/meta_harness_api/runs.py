@@ -32,6 +32,8 @@ class RunCreate(BaseModel):
     project: str = Field(min_length=1, max_length=200)
     title: str | None = Field(default=None, max_length=500)
     workflow: str = Field(default="feature", min_length=1, max_length=200)
+    # Who started it. Model calls for the run use the key held for this person.
+    started_by: str | None = Field(default=None, max_length=200)
     ticket: dict[str, Any] = Field(default_factory=dict)
     start: bool = True  # false creates the record only; POST /runs/{id}/start begins it
 
@@ -54,6 +56,7 @@ class Run(BaseModel):
     status: str
     current_stage: str | None
     workflow: str | None
+    started_by: str | None
     created_at: datetime
 
 
@@ -143,8 +146,8 @@ async def create_run(
         workflow = await _current_workflow(conn, body.workflow)
         row = await conn.fetchrow(
             "INSERT INTO run (id, tracker_key, project, title, status, ticket, created_at, "
-            "idempotency_key, workflow, workflow_digest) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) "
+            "idempotency_key, workflow, workflow_digest, started_by) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) "
             "ON CONFLICT (idempotency_key) DO NOTHING RETURNING *",
             run_id,
             body.tracker_key,
@@ -156,6 +159,7 @@ async def create_run(
             idempotency_key,
             workflow.name,
             workflow.digest,
+            (body.started_by or "").strip() or None,
         )
         if row is None:
             response.status_code = 200
@@ -176,6 +180,7 @@ async def create_run(
                 "ticket": body.ticket,
                 "workflow": workflow.name,
                 "workflow_digest": workflow.digest,
+                "started_by": (body.started_by or "").strip() or None,
             },
         )
         await ledger.append(

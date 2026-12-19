@@ -6,6 +6,7 @@ import {
   InboxIcon,
   LogsIcon,
   ModelIcon,
+  PersonIcon,
   PlugIcon,
   RunsIcon,
 } from "./components/icons";
@@ -15,6 +16,7 @@ import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { ConnectorsPage } from "./pages/ConnectorsPage";
 import { LogsPage } from "./pages/LogsPage";
 import { ModelsPage } from "./pages/ModelsPage";
+import { PeoplePage } from "./pages/PeoplePage";
 import { RunPage } from "./pages/RunPage";
 import { RunsPage } from "./pages/RunsPage";
 import { WorkflowBuilder } from "./pages/WorkflowBuilder";
@@ -38,6 +40,7 @@ const BUILD = [
   { section: "workflows", text: "Workflows", icon: <FlowIcon /> },
   { section: "agents", text: "Agents", icon: <AgentIcon /> },
   { section: "models", text: "Models", icon: <ModelIcon /> },
+  { section: "people", text: "People", icon: <PersonIcon /> },
   { section: "connectors", text: "Connectors", icon: <PlugIcon /> },
 ];
 
@@ -107,6 +110,8 @@ export function App() {
     page = <AgentsPage tab={item === "skills" ? "skills" : "agents"} />;
   } else if (section === "models") {
     page = <ModelsPage />;
+  } else if (section === "people") {
+    page = <PeoplePage />;
   } else if (section === "connectors") {
     page = <ConnectorsPage />;
   } else {

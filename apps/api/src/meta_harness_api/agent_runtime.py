@@ -11,6 +11,7 @@ from meta_harness_orchestrator.ports import AgentContext, AgentOutput, AgentSpec
 from . import llm
 from .crypto import Vault
 from .db import Pool, Record
+from .model_keys import SHARED, choose_key
 
 
 def system_prompt(spec: AgentSpec) -> str:
@@ -31,12 +32,19 @@ def task_prompt(stage: str, context: AgentContext) -> str:
     return "\n\n".join(parts)
 
 
-def target_of(row: Record, vault: Vault) -> llm.ModelTarget:
+_UNSET = object()
+
+
+def target_of(row: Record, vault: Vault, api_key: object = _UNSET) -> llm.ModelTarget:
+    """The model to call. `api_key` replaces the model's shared key when given."""
+    if api_key is _UNSET:
+        api_key = vault.open(row["secret"]) if row["secret"] else None
+    assert api_key is None or isinstance(api_key, str)
     return llm.ModelTarget(
         provider=row["provider"],
         model_id=row["model_id"],
         base_url=row["base_url"],
-        api_key=vault.open(row["secret"]) if row["secret"] else None,
+        api_key=api_key,
         settings=row["settings"],
     )
 
@@ -80,20 +88,22 @@ class CatalogAgents:
             raise ValueError(f"agent {spec.name} is assigned a model that no longer exists")
         system, prompt = system_prompt(spec), task_prompt(stage, context)
         text, answered, usage, latency, error = "", model["model_id"], {}, 0, None
+        started_by = await self._pool.fetchval("SELECT started_by FROM run WHERE id = $1", run)
+        key = await choose_key(self._pool, self._vault, model, started_by)
         try:
             reply = await llm.complete(
-                target_of(model, self._vault), system, prompt, self._transport
+                target_of(model, self._vault, key.api_key), system, prompt, self._transport
             )
             text, answered, usage, latency = reply.text, reply.model, reply.usage, reply.latency_ms
         except llm.ModelError as problem:
             error = str(problem)
         await self._pool.execute(
             "INSERT INTO agent_output (run_id, stage, attempt, agent, provider, assigned_model, "
-            "answered_model, system_prompt, prompt, output, error, usage, latency_ms) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) "
+            "answered_model, system_prompt, prompt, output, error, usage, latency_ms, key_scope) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) "
             "ON CONFLICT (run_id, stage, attempt) DO NOTHING",
             run, stage, attempt, spec.name, model["provider"], model["model_id"],
-            answered, system, prompt, text, error, usage, latency,
+            answered, system, prompt, text, error, usage, latency, key.scope,
         )  # fmt: skip
         # Read back, so two racing attempts agree on one answer.
         stored = await self._stored(run, stage, attempt)
@@ -117,4 +127,5 @@ class CatalogAgents:
             usage=row["usage"],
             latency_ms=row["latency_ms"],
             error=row["error"],
+            key_scope=row["key_scope"] or SHARED,
         )

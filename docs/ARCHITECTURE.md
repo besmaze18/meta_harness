@@ -167,6 +167,8 @@ Model names live only in assignment tables and presets.
 | `sandbox_job` | Idempotency key, run, stage, attempt, queue, status, request, response, sandbox reference, runner, heartbeat, started / ended (A20) |
 | `side_effect` | Idempotency key, connector, operation, external reference, status |
 | `model` | Name, provider, model id, endpoint, encrypted key, settings (A23, A26) |
+| `model_key` | Model, scope (person, group, role), subject, note, encrypted key (A28) |
+| `person` | Name they act under, full name, role, groups |
 | `skill` | Name, description, guidance text |
 | `agent` | Name, role, instructions, executor (model or harness), model, skills |
 | `workflow`, `workflow_version` | The current definition and every saved version, by digest (A24) |
@@ -278,4 +280,5 @@ Known weakness in v1: the Kiro key is one shared secret, not a per-run credentia
 | A25 | Until the gateway service lands, the control plane calls models itself through four adapters behind one function: Anthropic, any OpenAI-compatible endpoint (which is also how a gateway plugs in), Bedrock and a stub. Every call appends `model.call` with the assigned and the answering model | Any model can be connected today; the gateway replaces the adapters without touching graphs (invariant 4) |
 | A26 | Model keys and connector credentials are encrypted with `SECRETS_KEY` before they are stored, are never returned by the API, and are used only inside the control plane | Invariant 7: an agent, a sandbox and a browser never hold them |
 | A27 | A model agent's answer is stored in `agent_output` by run, stage and attempt, and a resumed run reads it back in place of calling the model again | Invariant 6 |
+| A28 | A model can hold extra keys for a person, a group or a role. A run records who started it, and each model call uses the narrowest key that fits that person (person, then group, then role, then the shared key). `model.call` records the scope used, never the key. Self-hosted servers and a LiteLLM proxy connect through the OpenAI-compatible adapter; a proxy's virtual keys are stored like any other key (19 Dec) | Spend and limits follow the team or person that asked for the work; keys still stay in the control plane (invariant 7). Until sign-in exists, the person is the name entered in the portal, so this allots keys and does not yet prove identity |
 | A18 | Until T06 the factory repository is the `factory/` folder of the code repository | One repository to start; it is split out when the governance pipeline needs its own |

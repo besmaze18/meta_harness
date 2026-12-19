@@ -98,7 +98,9 @@ export function describe(event: LedgerEvent): { text: string; tone: Tone } {
         return { text: `${stage}: ${String(p.agent)} got no answer. ${String(p.error)}`, tone: "bad" };
       }
       return {
-        text: `${stage}: ${String(p.agent)} answered on ${String(p.answered_model)} in ${(Number(p.latency_ms) / 1000).toFixed(1)}s`,
+        text: `${stage}: ${String(p.agent)} answered on ${String(p.answered_model)} in ${(Number(p.latency_ms) / 1000).toFixed(1)}s${
+          p.key_scope && p.key_scope !== "shared" ? `, on the key for ${String(p.key_scope).replace(":", " ")}` : ""
+        }`,
         tone: p.model_matches === false ? "bad" : "good",
       };
     case "catalog.changed":

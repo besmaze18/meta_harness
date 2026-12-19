@@ -122,3 +122,46 @@ test("the logs can be narrowed to one run and show the full record", async ({ pa
   await page.getByLabel("Search").fill("no such text anywhere");
   await expect(table).toContainText("Nothing matches");
 });
+
+test("a self-hosted model gets a key for a group, and a member's runs use it", async ({ page }) => {
+  const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  const person = `dana-${stamp}@example.test`;
+  const group = `payments-${stamp}`;
+
+  await page.goto("/#/people");
+  await page.getByRole("button", { name: "Add a person" }).click();
+  const who = page.getByTestId("person-editor");
+  await who.getByLabel("Acts as").fill(person);
+  await who.getByLabel("Role").fill("developer");
+  await who.getByLabel(/^Groups/).fill(group);
+  await who.getByRole("button", { name: "Save person" }).click();
+  await expect(who.getByRole("status")).toHaveText("Saved.");
+
+  await page.goto("/#/models");
+  await page.getByRole("button", { name: "Connect a model" }).click();
+  const editor = page.getByTestId("model-editor");
+  await editor.getByRole("button", { name: /^vLLM/ }).click();
+  await editor.getByLabel("Name").fill(`Open model ${stamp}`);
+  // Nothing listens here, so the test stays on this machine.
+  await editor.getByLabel("Endpoint address").fill("http://127.0.0.1:9/v1");
+  await editor.getByLabel("Model id").fill("open-model-1");
+  await editor.getByRole("button", { name: "Save model" }).click();
+  await expect(page.getByTestId("picklist")).toContainText("no key needed");
+
+  const keys = page.getByTestId("model-keys");
+  await keys.getByLabel("Held for a").selectOption("group");
+  await keys.getByLabel("Named").fill(group);
+  await keys.getByLabel("Key", { exact: true }).fill("sk-team-key");
+  await keys.getByRole("button", { name: "Add key" }).click();
+  await expect(keys.getByRole("row", { name: new RegExp(group) })).toBeVisible();
+  await expect(keys.getByLabel("Key", { exact: true })).toHaveValue("");
+  await expect(page.getByTestId("picklist")).toContainText("1 scoped key");
+
+  await keys.getByLabel("Check which key a person's runs use").fill(person);
+  await keys.getByRole("button", { name: "Call the model as them" }).click();
+  await expect(page.getByTestId("key-try-result")).toContainText(`using the key for group ${group}`);
+
+  await keys.getByLabel("Check which key a person's runs use").fill("someone-else@example.test");
+  await keys.getByRole("button", { name: "Call the model as them" }).click();
+  await expect(page.getByTestId("key-try-result")).toContainText("using the shared key");
+});

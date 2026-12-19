@@ -2,8 +2,11 @@
 
 - `anthropic`: the Anthropic SDK (verified against anthropic 2.23).
 - `openai_compatible`: any endpoint that speaks the chat-completions shape.
-  That covers hosted providers, local servers and a model gateway such as
-  LiteLLM, which arrives in the stack as one more base URL.
+  That covers hosted providers, self-hosted servers (Ollama, vLLM, LM Studio,
+  llama.cpp, which need no key) and a LiteLLM proxy, whose virtual keys
+  (`sk-…`) travel as the bearer token like any other key. Checked against the
+  LiteLLM proxy documentation on 19 Dec 2026 (bearer auth, `/chat/completions`
+  and `/v1/models`, default port 4000); no LiteLLM package is installed here.
 - `bedrock`: the Bedrock Converse API through boto3.
 - `stub`: a deterministic stand-in, for tests and for trying the lane with no key.
 """
@@ -134,6 +137,25 @@ def _bedrock(target: ModelTarget, system: str, prompt: str) -> ModelReply:
     usage = {"input_tokens": used.get("inputTokens"), "output_tokens": used.get("outputTokens")}
     # Converse does not name the model that answered; the request's id stands.
     return ModelReply(text=text, model=target.model_id, usage=usage)
+
+
+async def list_models(
+    base_url: str, api_key: str | None, transport: httpx.AsyncBaseTransport | None = None
+) -> list[str]:
+    """The model ids an OpenAI-compatible endpoint offers to this key."""
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        async with httpx.AsyncClient(timeout=20.0, transport=transport) as http:
+            response = await http.get(f"{base_url.rstrip('/')}/models", headers=headers)
+    except httpx.HTTPError:
+        raise ModelError("the endpoint could not be reached") from None
+    if response.status_code >= 400:
+        raise ModelError(f"the endpoint answered {response.status_code}")
+    try:
+        entries = response.json()["data"]
+        return sorted(str(entry["id"]) for entry in entries)
+    except (ValueError, KeyError, TypeError):
+        raise ModelError("the endpoint's model list was not in the expected shape") from None
 
 
 async def complete(

@@ -39,6 +39,10 @@ Everything a run uses is edited in the portal, under **Build**:
   model you host) or Amazon Bedrock, then press **Save and test**. Keys are encrypted with
   `SECRETS_KEY` and never shown again. Set `SECRETS_KEY` in any real deployment; without it
   a development key is used.
+  Self-hosted servers (Ollama, vLLM, LM Studio, llama.cpp) need no key, and **List models**
+  asks the endpoint what it serves. A LiteLLM proxy takes its virtual keys. Under a model's
+  **API keys** you can hold a key for a person, a group or a role; a run uses the key that
+  fits whoever started it. Roles and groups are set under **People**.
 - **Agents**: a role with instructions, skills and the model or harness it runs on. A
   business analyst, product owner, Java developer, Python developer, code reviewer and QA
   engineer are there to start from, all on the stub model until you connect a real one.

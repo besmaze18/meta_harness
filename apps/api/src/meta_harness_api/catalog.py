@@ -6,6 +6,7 @@ stored. Every change is ledgered on the `catalog` chain (invariant 5).
 
 import time
 from typing import Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,6 +18,7 @@ from . import connectors, ledger, llm
 from .agent_runtime import target_of
 from .crypto import Vault
 from .db import Conn, Pool, Record
+from .model_keys import choose_key
 
 router = APIRouter()
 
@@ -36,6 +38,29 @@ class ModelBody(_Body):
     # Absent keeps the stored key, an empty string removes it.
     api_key: str | None = Field(default=None, max_length=4000)
     settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class ModelKeyBody(_Body):
+    scope: Literal["person", "group", "role"]
+    subject: str = Field(min_length=1, max_length=200)
+    label: str = Field(default="", max_length=200)
+    api_key: str = Field(min_length=1, max_length=4000)
+
+
+class ModelTestBody(_Body):
+    as_person: str | None = Field(default=None, max_length=200)
+
+
+class DiscoverBody(_Body):
+    base_url: str = Field(min_length=1, max_length=500)
+    api_key: str | None = Field(default=None, max_length=4000)
+    model: str | None = None  # use this saved model's shared key when no key is given
+
+
+class PersonBody(_Body):
+    title: str = Field(default="", max_length=200)
+    role: str = Field(default="", max_length=200)
+    groups: list[str] = Field(default_factory=list, max_length=50)
 
 
 class SkillBody(_Body):
@@ -121,7 +146,11 @@ def _sealed(request: Request, given: str | None, stored: str | None) -> str | No
 
 @router.get("/models")
 async def list_models(request: Request) -> list[dict[str, Any]]:
-    return await _list(request, "model")
+    rows = await _pool(request).fetch(
+        "SELECT m.*, (SELECT count(*) FROM model_key k WHERE k.model = m.name) AS scoped_keys "
+        "FROM model m ORDER BY m.name"
+    )
+    return [_public(r) for r in rows]
 
 
 @router.put("/models/{name}")
@@ -151,28 +180,131 @@ async def delete_model(name: str, request: Request) -> None:
     await _delete(request, "model", name)
 
 
+@router.post("/models/discover")
+async def discover_models(body: DiscoverBody, request: Request) -> dict[str, Any]:
+    """Ask an OpenAI-compatible endpoint which models it serves."""
+    api_key = body.api_key or None
+    if api_key is None and body.model:
+        stored = await _pool(request).fetchval(
+            "SELECT secret FROM model WHERE name = $1", body.model
+        )
+        api_key = _vault(request).open(stored) if stored else None
+    try:
+        found = await llm.list_models(body.base_url, api_key, request.app.state.model_transport)
+    except (llm.ModelError, ValueError) as problem:
+        return {"ok": False, "error": str(problem), "models": []}
+    return {"ok": True, "models": found}
+
+
+@router.get("/models/{name}/keys")
+async def list_model_keys(name: str, request: Request) -> list[dict[str, Any]]:
+    rows = await _pool(request).fetch(
+        "SELECT id, scope, subject, label, created_at FROM model_key WHERE model = $1 "
+        "ORDER BY scope, subject",
+        name,
+    )
+    return [dict(r) for r in rows]
+
+
+@router.put("/models/{name}/keys")
+async def put_model_key(name: str, body: ModelKeyBody, request: Request) -> dict[str, Any]:
+    """Store a key for one person, group or role. Saving the same subject again replaces it."""
+    subject = body.subject.strip()
+    async with _pool(request).acquire() as conn, conn.transaction():
+        if await conn.fetchval("SELECT 1 FROM model WHERE name = $1", name) is None:
+            raise HTTPException(status_code=404, detail=f"no model named {name}")
+        row = await conn.fetchrow(
+            "INSERT INTO model_key (model, scope, subject, label, secret) "
+            "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (model, scope, subject) DO UPDATE SET "
+            "label = $4, secret = $5, created_at = now() "
+            "RETURNING id, scope, subject, label, created_at",
+            name,
+            body.scope,
+            subject,
+            body.label,
+            _vault(request).seal(body.api_key),
+        )
+        await _changed(conn, "model_key", f"{name} {body.scope}:{subject}", "saved")
+    return dict(row)
+
+
+@router.delete("/models/{name}/keys/{key_id}", status_code=204)
+async def delete_model_key(name: str, key_id: UUID, request: Request) -> None:
+    async with _pool(request).acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            "DELETE FROM model_key WHERE model = $1 AND id = $2 RETURNING scope, subject",
+            name,
+            key_id,
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="no such key")
+        await _changed(conn, "model_key", f"{name} {row['scope']}:{row['subject']}", "deleted")
+
+
 @router.post("/models/{name}/test")
-async def test_model(name: str, request: Request) -> dict[str, Any]:
-    """One small call, to prove the model can be reached with the stored key."""
+async def test_model(
+    name: str, request: Request, body: ModelTestBody | None = None
+) -> dict[str, Any]:
+    """One small call, to prove the model can be reached with the stored key,
+    or with the key a named person's runs would use."""
     row = await _pool(request).fetchrow("SELECT * FROM model WHERE name = $1", name)
     if row is None:
         raise HTTPException(status_code=404, detail=f"no model named {name}")
     started = time.monotonic()
+    person = body.as_person if body else None
+    try:
+        key = await choose_key(_pool(request), _vault(request), row, person)
+    except ValueError as problem:
+        return {"ok": False, "error": str(problem)}
     try:
         reply = await llm.complete(
-            target_of(row, _vault(request)),
+            target_of(row, _vault(request), key.api_key),
             "You are a connection test.",
             "Reply with the single word: ready",
             request.app.state.model_transport,
         )
     except (llm.ModelError, ValueError) as problem:
-        return {"ok": False, "error": str(problem)}
+        return {"ok": False, "error": str(problem), "key_scope": key.scope}
     return {
         "ok": True,
+        "key_scope": key.scope,
         "answered_model": reply.model,
         "latency_ms": int((time.monotonic() - started) * 1000),
         "text": reply.text[:200],
     }
+
+
+# ---- people
+
+
+@router.get("/people")
+async def list_people(request: Request) -> list[dict[str, Any]]:
+    return await _list(request, "person")
+
+
+@router.put("/people/{name}")
+async def put_person(name: str, body: PersonBody, request: Request) -> dict[str, Any]:
+    name = name.strip()
+    if not name or len(name) > 200:
+        raise HTTPException(status_code=422, detail="a person needs a name of up to 200 characters")
+    groups = sorted({g.strip() for g in body.groups if g.strip()})
+    async with _pool(request).acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            "INSERT INTO person (name, title, role, groups) VALUES ($1, $2, $3, $4) "
+            "ON CONFLICT (name) DO UPDATE SET title = $2, role = $3, groups = $4, "
+            "updated_at = now() RETURNING *",
+            name,
+            body.title.strip(),
+            body.role.strip(),
+            groups,
+        )
+        await _changed(conn, "person", name, "saved")
+    return dict(row)
+
+
+@router.delete("/people/{name}", status_code=204)
+async def delete_person(name: str, request: Request) -> None:
+    await _delete(request, "person", name)
 
 
 # ---- skills

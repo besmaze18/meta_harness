@@ -203,6 +203,7 @@ async def _run_agent(
             "attempt": attempt,
             "agent": spec.name,
             "provider": output.provider,
+            "key_scope": output.key_scope,
             "assigned_model": output.assigned_model,
             "answered_model": output.answered_model,
             "model_matches": matches,

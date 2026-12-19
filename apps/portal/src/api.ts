@@ -22,6 +22,7 @@ export interface Run {
   status: RunStatus;
   current_stage: string | null;
   workflow: string | null;
+  started_by?: string | null;
   created_at: string;
 }
 
@@ -55,7 +56,25 @@ export interface Model {
   model_id: string;
   base_url: string | null;
   has_secret: boolean;
+  scoped_keys?: number;
   settings: Record<string, unknown>;
+}
+
+export type KeyScope = "person" | "group" | "role";
+
+export interface ModelKey {
+  id: string;
+  scope: KeyScope;
+  subject: string;
+  label: string;
+  created_at: string;
+}
+
+export interface Person {
+  name: string;
+  title: string;
+  role: string;
+  groups: string[];
 }
 
 export interface ModelInput extends Omit<Model, "name" | "has_secret"> {
@@ -111,6 +130,7 @@ export interface TestResult {
   error?: string;
   text?: string;
   answered_model?: string;
+  key_scope?: string;
   latency_ms?: number;
 }
 
@@ -154,6 +174,7 @@ export interface AgentOutput {
   error: string | null;
   usage: { input_tokens?: number | null; output_tokens?: number | null };
   latency_ms: number;
+  key_scope?: string;
   created_at: string;
 }
 
@@ -207,6 +228,7 @@ export interface NewRun {
   project: string;
   title: string;
   workflow: string;
+  started_by?: string;
   ticket: Record<string, unknown>;
 }
 
@@ -241,7 +263,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const put = <T>(path: string, body: unknown) =>
   request<T>(path, { method: "PUT", body: JSON.stringify(body) });
 const remove = (path: string) => request<void>(path, { method: "DELETE" });
-const post = <T>(path: string) => request<T>(path, { method: "POST" });
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
 function query(params: object): string {
   const search = new URLSearchParams();
@@ -270,7 +293,23 @@ export const api = {
   models: () => request<Model[]>("/models"),
   saveModel: (name: string, body: ModelInput) => put<Model>(`/models/${name}`, body),
   deleteModel: (name: string) => remove(`/models/${name}`),
-  testModel: (name: string) => post<TestResult>(`/models/${name}/test`),
+  testModel: (name: string, asPerson?: string) =>
+    post<TestResult>(`/models/${name}/test`, asPerson ? { as_person: asPerson } : undefined),
+  discoverModels: (baseUrl: string, apiKey: string, model: string) =>
+    post<{ ok: boolean; models: string[]; error?: string }>("/models/discover", {
+      base_url: baseUrl,
+      ...(apiKey ? { api_key: apiKey } : {}),
+      ...(model ? { model } : {}),
+    }),
+  modelKeys: (name: string) => request<ModelKey[]>(`/models/${name}/keys`),
+  saveModelKey: (name: string, body: { scope: KeyScope; subject: string; label: string; api_key: string }) =>
+    put<ModelKey>(`/models/${name}/keys`, body),
+  deleteModelKey: (name: string, id: string) => remove(`/models/${name}/keys/${id}`),
+
+  people: () => request<Person[]>("/people"),
+  savePerson: (name: string, body: Omit<Person, "name">) =>
+    put<Person>(`/people/${encodeURIComponent(name)}`, body),
+  deletePerson: (name: string) => remove(`/people/${encodeURIComponent(name)}`),
 
   skills: () => request<Skill[]>("/skills"),
   saveSkill: (name: string, body: Omit<Skill, "name">) => put<Skill>(`/skills/${name}`, body),
