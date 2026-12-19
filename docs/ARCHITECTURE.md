@@ -166,6 +166,12 @@ Model names live only in assignment tables and presets.
 | `policy_decision` | Input digest, policy version, result |
 | `sandbox_job` | Idempotency key, run, stage, attempt, queue, status, request, response, sandbox reference, runner, heartbeat, started / ended (A20) |
 | `side_effect` | Idempotency key, connector, operation, external reference, status |
+| `model` | Name, provider, model id, endpoint, encrypted key, settings (A23, A26) |
+| `skill` | Name, description, guidance text |
+| `agent` | Name, role, instructions, executor (model or harness), model, skills |
+| `workflow`, `workflow_version` | The current definition and every saved version, by digest (A24) |
+| `connector` | Name, kind, settings, encrypted credential, last check |
+| `agent_output` | Run, stage, attempt, agent, assigned and answering model, prompt, answer, usage (A27) |
 
 Checkpoints are stored by our own saver in the `checkpoint` and `checkpoint_write` tables (A19). `ledger_event` rows are never updated or deleted. The hash chain is per run: each row stores the hash of the previous row of the same run, so concurrent runs do not serialise on one chain and an export can prove a run's chain is intact. When a run ends, its final hash is written as an anchor row on a global chain (`run_id` null), which fixes the order of completed runs.
 
@@ -267,4 +273,9 @@ Known weakness in v1: the Kiro key is one shared secret, not a per-run credentia
 | A20 | The `sandbox_job` table is the job queue. A runner process claims a queued job, keeps a heartbeat on it and stores the result; the orchestrator inserts the row (or finds it there) and waits. A job whose heartbeat stops is failed as an error and the stage runs again as a new attempt, three at most (19 Dec) | Postgres is already there, so no broker is needed; the job outlives the orchestrator because another process owns it |
 | A21 | The harness sees a plain directory of files. The git data sits beside the workspace, on the runner's side, and the runner runs `git` with hooks off | Nothing the agent writes is executed by git, and no remote or credential exists inside the sandbox |
 | A22 | Locally the runner reaches Docker through a socket proxy that allows container calls only, and sandboxes mount their job's directories as sub-paths of one named volume | The runner needs no host paths and no wider access to the daemon |
+| A23 | Models, skills, agents, workflows and connectors are rows that people edit in the portal (the catalogue). The YAML in the factory repo seeds an empty catalogue and stays the reviewed source for a client's defaults. Each change appends `catalog.changed` to the ledger (19 Dec) | The owner sets up workflows and agents for any kind of work without a deploy; the ledger still shows who changed what the lane runs |
+| A24 | A run keeps the workflow definition it started on. Saving a workflow adds a version; graphs are compiled per definition digest | Editing a workflow never changes a run that is already moving |
+| A25 | Until the gateway service lands, the control plane calls models itself through four adapters behind one function: Anthropic, any OpenAI-compatible endpoint (which is also how a gateway plugs in), Bedrock and a stub. Every call appends `model.call` with the assigned and the answering model | Any model can be connected today; the gateway replaces the adapters without touching graphs (invariant 4) |
+| A26 | Model keys and connector credentials are encrypted with `SECRETS_KEY` before they are stored, are never returned by the API, and are used only inside the control plane | Invariant 7: an agent, a sandbox and a browser never hold them |
+| A27 | A model agent's answer is stored in `agent_output` by run, stage and attempt, and a resumed run reads it back in place of calling the model again | Invariant 6 |
 | A18 | Until T06 the factory repository is the `factory/` folder of the code repository | One repository to start; it is split out when the governance pipeline needs its own |

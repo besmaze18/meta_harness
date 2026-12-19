@@ -93,6 +93,18 @@ export function describe(event: LedgerEvent): { text: string; tone: Tone } {
       };
     case "side_effect.sent":
       return { text: `Branch ${String(p.target)} pushed`, tone: "neutral" };
+    case "model.call":
+      if (p.error) {
+        return { text: `${stage}: ${String(p.agent)} got no answer. ${String(p.error)}`, tone: "bad" };
+      }
+      return {
+        text: `${stage}: ${String(p.agent)} answered on ${String(p.answered_model)} in ${(Number(p.latency_ms) / 1000).toFixed(1)}s`,
+        tone: p.model_matches === false ? "bad" : "good",
+      };
+    case "catalog.changed":
+      return { text: `${label(String(p.type))} "${String(p.name)}" ${String(p.action)}`, tone: "neutral" };
+    case "run.anchored":
+      return { text: "Ledger sealed", tone: "neutral" };
     case "run.status_changed":
       return {
         text: `Status changed to ${label(String(p.to)).toLowerCase()}`,

@@ -1,10 +1,10 @@
 # White-label settings (FR-19). Change these to rebrand; no code change needed.
-# The portal derives its surfaces and borders from background and text, so a
-# light or a dark pair both work.
+# primary is the side rail, accent is the line that stages sit on, background
+# and text are the page. The portal mixes every other colour from these four.
 name: Meta Harness
 logo_text: MH
 colours:
-  primary: "#1E293B"
-  accent: "#22C55E"
-  background: "#0F172A"
-  text: "#F8FAFC"
+  primary: "#101425"
+  accent: "#2747F5"
+  background: "#F6F7F9"
+  text: "#14161C"

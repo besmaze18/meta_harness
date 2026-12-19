@@ -31,12 +31,32 @@ curl -X POST localhost:8000/runs/<run id>/approval -H 'content-type: application
 The four decisions are `approve`, `request_changes`, `send_upstream` and `reject`; all but
 `approve` need a `comment`.
 
-Build is real: the runner clones the project's repository, runs the assigned harness in a
-sandbox (a container with no network, a read-only root and a non-root user), runs the
-project's checks there, stores what it saw as evidence and pushes a branch. Projects are in
-`factory/projects.yaml`. The `demo` project is a small fixture repository the runner creates,
-and its harness is the stub, which applies scripted edits in place of a model. The other
-stages are placeholders until the later tickets fill them in.
+## Set up your own orchestration
+
+Everything a run uses is edited in the portal, under **Build**:
+
+- **Models**: connect Anthropic, any OpenAI-compatible endpoint (a vendor, your gateway or a
+  model you host) or Amazon Bedrock, then press **Save and test**. Keys are encrypted with
+  `SECRETS_KEY` and never shown again. Set `SECRETS_KEY` in any real deployment; without it
+  a development key is used.
+- **Agents**: a role with instructions, skills and the model or harness it runs on. A
+  business analyst, product owner, Java developer, Python developer, code reviewer and QA
+  engineer are there to start from, all on the stub model until you connect a real one.
+- **Workflows**: an ordered line of stages. Each stage has an agent, an optional gate and an
+  optional approval. Saving adds a version; runs keep the version they started on.
+- **Connectors**: GitHub, Jira and Azure DevOps supply tickets in the Start a run dialog;
+  Slack hears when a run is waiting for approval.
+
+**Logs** searches the whole ledger by run, kind, stage and text. A run's page shows what
+each agent produced, and the evidence and transcript the runner captured for sandbox stages.
+
+A stage whose agent runs on a harness is real work on code: the runner clones the project's
+repository, runs the harness in a sandbox (a container with no network, a read-only root and
+a non-root user), runs the project's checks there, stores what it saw as evidence and pushes
+a branch. Projects are in `factory/projects.yaml`. The `demo` project is a small fixture
+repository the runner creates. The only harness so far is the stub, which applies scripted
+edits in place of a model. Rule and tool stages pass straight through for now, and there is
+no sign-in yet.
 
 ## Develop
 

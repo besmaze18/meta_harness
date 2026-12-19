@@ -83,3 +83,68 @@ export const DotIcon = (p: P) => (
     <circle cx="12" cy="12" r="4" />
   </Icon>
 );
+export const FlowIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="5" cy="6" r="2.5" /><circle cx="19" cy="18" r="2.5" /><path d="M7.5 6H14a3 3 0 0 1 3 3v6.5" />
+  </Icon>
+);
+export const AgentIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="5" y="8" width="14" height="11" rx="3" /><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5" />
+  </Icon>
+);
+export const ModelIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
+  </Icon>
+);
+export const PlugIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" />
+  </Icon>
+);
+export const LogsIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 4h14v16H5zM9 8h6M9 12h6M9 16h3" />
+  </Icon>
+);
+export const PlusIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+export const TrashIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
+  </Icon>
+);
+export const SearchIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" />
+  </Icon>
+);
+export const LeftIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M15 5l-7 7 7 7" />
+  </Icon>
+);
+export const RightIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M9 5l7 7-7 7" />
+  </Icon>
+);
+export const GateIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M12 3l8 9-8 9-8-9z" />
+  </Icon>
+);
+export const BoltIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M13 3L5 13h6l-1 8 8-10h-6z" />
+  </Icon>
+);
+export const BookIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" />
+  </Icon>
+);

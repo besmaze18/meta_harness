@@ -1,29 +1,14 @@
-import { type AuditExport, type Packet, type Stage, type Workflow, api } from "../api";
+import { useState } from "react";
+import { type AgentOutput, type AuditExport, type Packet, type Workflow, api } from "../api";
 import { DecisionForm } from "../components/DecisionForm";
+import { RunLane, type StageState, type StageView, stageName } from "../components/Lane";
 import { StatusPill } from "../components/StatusPill";
-import {
-  BackIcon,
-  CheckIcon,
-  CrossIcon,
-  DotIcon,
-  DownloadIcon,
-  PersonIcon,
-  ShieldIcon,
-} from "../components/icons";
+import { BackIcon, DownloadIcon, LogsIcon, PersonIcon, ShieldIcon } from "../components/icons";
 import { TERMINAL, describe, formatClock, formatTime, label } from "../format";
-import { usePolling } from "../hooks";
+import { errorText, useLoaded, usePolling } from "../hooks";
 
-type StageState = "done" | "running" | "waiting" | "stopped" | "pending";
-
-interface StageView {
-  stage: Stage;
-  state: StageState;
-  attempts: number;
-  gatePassed: boolean | null;
-}
-
-/** What each stage of the lane looks like for this run, read from its ledger. */
 interface BuildResult {
+  stage?: string;
   status: string;
   reason: string | null;
   branch: string | null;
@@ -32,6 +17,7 @@ interface BuildResult {
   diff_stats: { files: number; insertions: number; deletions: number } | null;
 }
 
+/** What each stage of the workflow looks like for this run, read from its ledger. */
 function stageViews(workflow: Workflow, audit: AuditExport): StageView[] {
   const { run, events } = audit;
   const currentIndex = workflow.stages.findIndex((stage) => stage.id === run.current_stage);
@@ -55,83 +41,145 @@ function stageViews(workflow: Workflow, audit: AuditExport): StageView[] {
   });
 }
 
-const STATE_TEXT: Record<StageState, string> = {
-  done: "Done",
-  running: "Running",
-  waiting: "Waiting for a decision",
-  stopped: "Stopped here",
-  pending: "Not started",
-};
+/** Evidence the runner captured for one sandbox job, fetched when asked for. */
+function Evidence({ runId, stage, attempt }: { runId: string; stage: string; attempt: number }) {
+  const [shown, setShown] = useState<{ name: string; content: string } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
-function StageLane({ views }: { views: StageView[] }) {
+  async function show(name: string) {
+    setProblem(null);
+    try {
+      const file = await api.artefact(runId, stage, attempt, name);
+      let content = file.content;
+      try {
+        content = JSON.stringify(JSON.parse(file.content), null, 2);
+      } catch {
+        // Not one JSON document (a transcript is one per line): show it as it is.
+      }
+      setShown({ name, content });
+    } catch (cause) {
+      setProblem(errorText(cause));
+    }
+  }
+
   return (
-    <ol className="lane" aria-label="Stages">
-      {views.map(({ stage, state, attempts, gatePassed }, index) => (
-        <li key={stage.id} className={`stage state-${state}`} data-stage={stage.id} data-state={state}>
-          <span className="stage-marker" aria-hidden="true">
-            {state === "done" ? (
-              <CheckIcon size={16} />
-            ) : state === "stopped" ? (
-              <CrossIcon size={16} />
-            ) : state === "waiting" ? (
-              <PersonIcon size={16} />
-            ) : state === "running" ? (
-              <DotIcon size={16} />
-            ) : (
-              index + 1
-            )}
-          </span>
-          <span className="stage-name">{label(stage.id)}</span>
-          <span className="stage-state">{STATE_TEXT[state]}</span>
-          <span className="stage-meta">
-            <span className="chip">{stage.kind}</span>
-            {stage.executor && (
-              <span className="chip" title="The harness this stage runs on">
-                {stage.executor} harness
-              </span>
-            )}
-            {stage.gate && (
-              <span className={`chip ${gatePassed === true ? "tone-good" : gatePassed === false ? "tone-bad" : ""}`}>
-                {stage.gate}
-                {gatePassed === true ? " passed" : gatePassed === false ? " failed" : ""}
-              </span>
-            )}
-            {stage.approval && (
-              <span className="chip" title="A person approves this stage">
-                <PersonIcon size={12} /> approval
-              </span>
-            )}
-            {attempts > 1 && <span className="chip tone-warn">attempt {attempts}</span>}
-          </span>
-        </li>
-      ))}
-    </ol>
+    <>
+      <div className="actions">
+        <button type="button" className="btn small" onClick={() => void show("evidence.json")}>
+          Show evidence
+        </button>
+        <button type="button" className="btn small" onClick={() => void show("transcript.jsonl")}>
+          Show transcript
+        </button>
+        {shown && (
+          <button type="button" className="btn small quiet" onClick={() => setShown(null)}>
+            Hide
+          </button>
+        )}
+      </div>
+      {problem && (
+        <p className="result bad" role="alert">
+          That file could not be read: {problem}
+        </p>
+      )}
+      {shown && (
+        <pre className="json" data-testid="evidence" tabIndex={0} aria-label={shown.name}>
+          {shown.content}
+        </pre>
+      )}
+    </>
+  );
+}
+
+interface OutputProps {
+  output: AgentOutput;
+  workflow: Workflow;
+  agentTitle: (name: string) => string;
+}
+
+function Output({ output, workflow, agentTitle }: OutputProps) {
+  const stage = workflow.stages.find((entry) => entry.id === output.stage);
+  const mismatch = !output.error && output.answered_model !== output.assigned_model;
+  return (
+    <details className="work" data-testid="agent-output">
+      <summary>
+        <span className="grow">
+          {stage ? stageName(stage) : label(output.stage)}, attempt {output.attempt}
+        </span>
+        <span className="chip">{agentTitle(output.agent)}</span>
+        <span className={`chip ${output.error ? "tone-bad" : ""}`}>
+          {output.error ? "no answer" : output.answered_model}
+        </span>
+        <span className="when">{(output.latency_ms / 1000).toFixed(1)}s</span>
+      </summary>
+      <div className="body">
+        {output.error ? (
+          <p className="banner tone-bad">{output.error}</p>
+        ) : (
+          <pre className="prose">{output.output}</pre>
+        )}
+        {mismatch && (
+          <p className="banner tone-bad">
+            Assigned {output.assigned_model} but {output.answered_model} answered, so the gate
+            failed this attempt.
+          </p>
+        )}
+        <dl className="facts">
+          <div>
+            <dt>Assigned model</dt>
+            <dd>{output.assigned_model}</dd>
+          </div>
+          <div>
+            <dt>Provider</dt>
+            <dd>{label(output.provider)}</dd>
+          </div>
+          <div>
+            <dt>Tokens in, out</dt>
+            <dd>
+              {output.usage.input_tokens ?? "not reported"}, {output.usage.output_tokens ?? "not reported"}
+            </dd>
+          </div>
+        </dl>
+        <details>
+          <summary className="muted">What the agent was sent</summary>
+          <pre className="json">{`${output.system_prompt}\n\n${output.prompt}`}</pre>
+        </details>
+      </div>
+    </details>
   );
 }
 
 interface Detail {
   audit: AuditExport;
   packet: Packet | null;
+  workflow: Workflow;
+  outputs: AgentOutput[];
 }
 
 interface Props {
   runId: string;
-  workflow: Workflow | null;
   actor: string;
   onActor: (name: string) => void;
 }
 
-export function RunPage({ runId, workflow, actor, onActor }: Props) {
+export function RunPage({ runId, actor, onActor }: Props) {
   const load = async (): Promise<Detail> => {
-    const audit = await api.audit(runId);
+    const [audit, workflow, outputs] = await Promise.all([
+      api.audit(runId),
+      api.runWorkflow(runId),
+      api.outputs(runId),
+    ]);
     const pending =
       audit.run.status === "awaiting_approval" ? await api.pendingApproval(runId) : null;
     // The two reads are moments apart. If the run moved on in between, show no
     // packet now; the next poll brings a matching pair.
     const packet = pending && pending.stage === audit.run.current_stage ? pending : null;
-    return { audit, packet };
+    return { audit, packet, workflow, outputs };
   };
   const { data, error, refresh } = usePolling(load, 1500);
+  const agents = useLoaded(api.agents);
+  const agentTitle = (name: string) =>
+    agents.data?.find((entry) => entry.name === name)?.title ?? name;
 
   if (error && !data) {
     return (
@@ -145,16 +193,17 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
       </>
     );
   }
-  if (!data || !workflow) return <p className="card muted">Loading run…</p>;
+  if (!data) return <p className="card muted">Loading run…</p>;
 
-  const { audit, packet } = data;
+  const { audit, packet, workflow, outputs } = data;
   const { run, chain, anchor, events } = audit;
   const views = stageViews(workflow, audit);
   const finished = TERMINAL.includes(run.status);
+  const jobs = events
+    .filter((event) => event.kind === "job.completed")
+    .map((event) => event.payload as unknown as BuildResult);
   // The newest sandbox job result, as the ledger recorded it.
-  const build = [...events].reverse().find((event) => event.kind === "job.completed")?.payload as
-    | BuildResult
-    | undefined;
+  const build = jobs[jobs.length - 1];
 
   return (
     <>
@@ -163,20 +212,28 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
       </a>
       <header className="page-head">
         <div>
-          <p className="eyebrow mono">
-            {run.tracker_key} · {run.project}
+          <p className="context">
+            {run.tracker_key}, {run.project}
           </p>
           <h1>{run.title ?? run.tracker_key}</h1>
           <p className="muted">
-            Started {formatTime(run.created_at)} · Risk class {run.risk_class ?? "not set yet"}
+            {workflow.title ?? workflow.name} workflow. Started {formatTime(run.created_at)}. Risk
+            class {run.risk_class ?? "not set yet"}.
           </p>
         </div>
-        <StatusPill status={run.status} />
+        <div className="head-actions">
+          <a className="btn" href={`#/logs?run=${run.id}`}>
+            <LogsIcon /> Open in logs
+          </a>
+          <StatusPill status={run.status} />
+        </div>
       </header>
 
       <section className="card" aria-labelledby="lane-title">
-        <h2 id="lane-title">Lane</h2>
-        <StageLane views={views} />
+        <h2 id="lane-title" className="sr-only">
+          Stages
+        </h2>
+        <RunLane views={views} agentTitle={agentTitle} />
       </section>
 
       {packet && (
@@ -199,7 +256,7 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
             </div>
             <div>
               <dt>Risk class</dt>
-              <dd>{packet.risk_class ?? "—"}</dd>
+              <dd>{packet.risk_class ?? "Not set"}</dd>
             </div>
           </dl>
           <DecisionForm
@@ -223,13 +280,13 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
             {build.branch && (
               <div>
                 <dt>Branch</dt>
-                <dd className="mono">{String(build.branch)}</dd>
+                <dd className="code">{String(build.branch)}</dd>
               </div>
             )}
             {build.commit_sha && (
               <div>
                 <dt>Commit</dt>
-                <dd className="mono">{String(build.commit_sha).slice(0, 10)}</dd>
+                <dd className="code">{String(build.commit_sha).slice(0, 10)}</dd>
               </div>
             )}
             {build.diff_stats && (
@@ -251,6 +308,21 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
             The runner cloned the repository, ran the harness and the checks in a sandbox, and kept
             their output as evidence.
           </p>
+          <Evidence runId={run.id} stage={build.stage ?? "build"} attempt={build.attempt} />
+        </section>
+      )}
+
+      {outputs.length > 0 && (
+        <section className="card" aria-labelledby="work-title" data-testid="agent-work">
+          <h2 id="work-title">What the agents produced</h2>
+          {outputs.map((output) => (
+            <Output
+              key={`${output.stage}-${output.attempt}`}
+              output={output}
+              workflow={workflow}
+              agentTitle={agentTitle}
+            />
+          ))}
         </section>
       )}
 
@@ -270,7 +342,7 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
                 <li key={event.seq} className={`tone-${tone}`}>
                   <span className="activity-dot" aria-hidden="true" />
                   <span className="activity-text">{text}</span>
-                  <time className="muted mono" dateTime={event.created_at}>
+                  <time dateTime={event.created_at}>
                     {formatClock(event.created_at)}
                   </time>
                 </li>
@@ -291,7 +363,7 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
           <dl className="facts stacked">
             <div>
               <dt>Last hash</dt>
-              <dd className="mono" title={chain.head_hash}>
+              <dd className="code" title={chain.head_hash}>
                 {chain.head_hash.slice(0, 16)}…
               </dd>
             </div>

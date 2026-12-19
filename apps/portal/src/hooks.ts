@@ -59,3 +59,20 @@ export function useActor(): [string, (name: string) => void] {
   }, []);
   return [actor, update];
 }
+
+export const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** Load once, and again when asked. */
+export function useLoaded<T>(load: () => Promise<T>): Polled<T> {
+  return usePolling(load, 0, false);
+}
+
+/** Turn a title into a catalogue name: lower-case words joined by hyphens. */
+export function slug(text: string): string {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return /^[a-z]/.test(cleaned) ? cleaned : cleaned ? `x-${cleaned}` : "";
+}

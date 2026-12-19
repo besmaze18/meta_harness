@@ -21,20 +21,140 @@ export interface Run {
   risk_class: string | null;
   status: RunStatus;
   current_stage: string | null;
+  workflow: string | null;
   created_at: string;
 }
 
+export type Approval = "always" | { risk_classes: string[] };
+
 export interface Stage {
   id: string;
-  kind: string;
-  gate: string | null;
-  executor: string | null;
-  approval: "always" | { risk_classes: string[] } | null;
+  name?: string;
+  kind: "rule" | "tool" | "agent" | "judge";
+  agent?: string;
+  gate?: string;
+  executor?: { kind: string; harness?: string };
+  approval?: Approval;
 }
 
 export interface Workflow {
   name: string;
+  title?: string;
+  description?: string;
   stages: Stage[];
+  digest?: string;
+  updated_at?: string;
+}
+
+export type Provider = "stub" | "anthropic" | "openai_compatible" | "bedrock";
+
+export interface Model {
+  name: string;
+  title: string;
+  provider: Provider;
+  model_id: string;
+  base_url: string | null;
+  has_secret: boolean;
+  settings: Record<string, unknown>;
+}
+
+export interface ModelInput extends Omit<Model, "name" | "has_secret"> {
+  api_key?: string;
+}
+
+export interface Skill {
+  name: string;
+  title: string;
+  description: string;
+  content: string;
+}
+
+export interface Agent {
+  name: string;
+  title: string;
+  role: string;
+  instructions: string;
+  executor: "model" | "harness";
+  harness: string | null;
+  model: string | null;
+  skills: string[];
+}
+
+export interface Harness {
+  harness: string;
+  model_access: string;
+  drive_modes: string[];
+  kit_format: string;
+}
+
+export type ConnectorKind = "github" | "jira" | "slack" | "azure_devops";
+
+export interface Connector {
+  name: string;
+  title: string;
+  kind: ConnectorKind;
+  config: Record<string, string | boolean>;
+  has_secret: boolean;
+  last_test: { ok: boolean; detail: string; at: number } | null;
+}
+
+export interface ConnectorInput {
+  title: string;
+  kind: ConnectorKind;
+  config: Record<string, string | boolean>;
+  secret?: string;
+}
+
+export interface TestResult {
+  ok: boolean;
+  detail?: string;
+  error?: string;
+  text?: string;
+  answered_model?: string;
+  latency_ms?: number;
+}
+
+export interface Ticket {
+  key: string;
+  title: string;
+  description: string;
+  url: string | null;
+}
+
+export interface LogEvent {
+  seq: number;
+  chain_id: string;
+  run_id: string | null;
+  kind: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+  hash: string;
+  tracker_key: string | null;
+  title: string | null;
+}
+
+export interface LogQuery {
+  run_id?: string;
+  kind?: string;
+  stage?: string;
+  q?: string;
+  before?: number;
+}
+
+export interface AgentOutput {
+  stage: string;
+  attempt: number;
+  agent: string;
+  provider: string;
+  assigned_model: string;
+  answered_model: string;
+  system_prompt: string;
+  prompt: string;
+  output: string;
+  error: string | null;
+  usage: { input_tokens?: number | null; output_tokens?: number | null };
+  latency_ms: number;
+  created_at: string;
 }
 
 export interface GateResult {
@@ -86,6 +206,7 @@ export interface NewRun {
   tracker_key: string;
   project: string;
   title: string;
+  workflow: string;
   ticket: Record<string, unknown>;
 }
 
@@ -113,12 +234,59 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(response.status, detail);
   }
+  if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+const put = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "PUT", body: JSON.stringify(body) });
+const remove = (path: string) => request<void>(path, { method: "DELETE" });
+const post = <T>(path: string) => request<T>(path, { method: "POST" });
+
+function query(params: object): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
 }
 
 export const api = {
   branding: () => request<Branding>("/branding"),
-  workflow: () => request<Workflow>("/workflow"),
+  runWorkflow: (runId: string) => request<Workflow>(`/runs/${runId}/workflow`),
+  outputs: (runId: string) => request<AgentOutput[]>(`/runs/${runId}/outputs`),
+  artefact: (runId: string, stage: string, attempt: number, name: string) =>
+    request<{ name: string; content: string }>(`/runs/${runId}/artefacts/${stage}/${attempt}/${name}`),
+  logs: (params: LogQuery) =>
+    request<{ events: LogEvent[]; next_before: number | null }>(`/logs${query(params)}`),
+  logKinds: () => request<string[]>("/logs/kinds"),
+
+  workflows: () => request<Workflow[]>("/workflows"),
+  saveWorkflow: (name: string, body: Omit<Workflow, "name" | "digest" | "updated_at">) =>
+    put<Workflow>(`/workflows/${name}`, body),
+  deleteWorkflow: (name: string) => remove(`/workflows/${name}`),
+
+  models: () => request<Model[]>("/models"),
+  saveModel: (name: string, body: ModelInput) => put<Model>(`/models/${name}`, body),
+  deleteModel: (name: string) => remove(`/models/${name}`),
+  testModel: (name: string) => post<TestResult>(`/models/${name}/test`),
+
+  skills: () => request<Skill[]>("/skills"),
+  saveSkill: (name: string, body: Omit<Skill, "name">) => put<Skill>(`/skills/${name}`, body),
+  deleteSkill: (name: string) => remove(`/skills/${name}`),
+
+  agents: () => request<Agent[]>("/agents"),
+  saveAgent: (name: string, body: Omit<Agent, "name">) => put<Agent>(`/agents/${name}`, body),
+  deleteAgent: (name: string) => remove(`/agents/${name}`),
+  harnesses: () => request<Harness[]>("/harnesses"),
+
+  connectors: () => request<Connector[]>("/connectors"),
+  saveConnector: (name: string, body: ConnectorInput) => put<Connector>(`/connectors/${name}`, body),
+  deleteConnector: (name: string) => remove(`/connectors/${name}`),
+  testConnector: (name: string) => post<TestResult>(`/connectors/${name}/test`),
+  ticket: (connector: string, key: string) =>
+    request<Ticket>(`/connectors/${connector}/ticket${query({ key })}`),
   projects: () => request<string[]>("/projects"),
   runs: () => request<Run[]>("/runs"),
   audit: (runId: string) => request<AuditExport>(`/runs/${runId}/audit-export`),

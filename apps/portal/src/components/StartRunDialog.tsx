@@ -1,10 +1,18 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { type Connector, type Workflow, api } from "../api";
 import { navigate } from "../hooks";
 import { PlayIcon } from "./icons";
 
 /** Start a run from a ticket typed in here. The tracker backlog replaces this later. */
-export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  workflow?: string;
+}
+
+const TRACKERS = ["github", "jira", "azure_devops"];
+
+export function StartRunDialog({ open, onClose, workflow: preset }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [trackerKey, setTrackerKey] = useState("");
   const [title, setTitle] = useState("");
@@ -15,6 +23,32 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [projects, setProjects] = useState<string[]>(["demo"]);
+  const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [workflow, setWorkflow] = useState(preset ?? "feature");
+  const [trackers, setTrackers] = useState<Connector[]>([]);
+  const [tracker, setTracker] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importNote, setImportNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function importTicket() {
+    if (!tracker || !trackerKey.trim()) {
+      setImportNote({ ok: false, text: "Enter the ticket key first, then import." });
+      return;
+    }
+    setImporting(true);
+    setImportNote(null);
+    try {
+      const ticket = await api.ticket(tracker, trackerKey.trim());
+      setTitle(ticket.title);
+      setDescription(ticket.description);
+      setTrackerKey(ticket.key);
+      setImportNote({ ok: true, text: `Imported ${ticket.key}.` });
+    } catch (cause) {
+      setImportNote({ ok: false, text: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      setImporting(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -25,6 +59,23 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
         setProject((current) => (names.includes(current) ? current : (names[0] ?? current)));
       })
       .catch(() => undefined); // the list stays as it was; starting the run reports any problem
+    api
+      .workflows()
+      .then((list) => {
+        setWorkflows(list);
+        setWorkflow((current) =>
+          list.some((entry) => entry.name === current) ? current : (list[0]?.name ?? current),
+        );
+      })
+      .catch(() => undefined);
+    api
+      .connectors()
+      .then((list) => {
+        const usable = list.filter((entry) => TRACKERS.includes(entry.kind) && entry.has_secret);
+        setTrackers(usable);
+        setTracker((current) => current || (usable[0]?.name ?? ""));
+      })
+      .catch(() => undefined);
   }, [open]);
 
   useEffect(() => {
@@ -48,6 +99,7 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
       const run = await api.startRun({
         tracker_key: trackerKey.trim(),
         project: project.trim() || "demo",
+        workflow,
         title: title.trim(),
         ticket: { summary: title.trim(), description: description.trim(), risk_class: riskClass },
       });
@@ -68,8 +120,23 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
       <form onSubmit={(event) => void submit(event)} noValidate>
         <h2 id="start-run-title">Start a run</h2>
         <p className="muted">
-          The run takes this ticket through the lane and pauses wherever a person must decide.
+          The run takes this ticket through the workflow and pauses wherever a person must decide.
         </p>
+        <div className="field">
+          <label htmlFor="run-workflow">Workflow</label>
+          <select
+            id="run-workflow"
+            value={workflow}
+            onChange={(event) => setWorkflow(event.target.value)}
+          >
+            {workflows.length === 0 && <option value={workflow}>{workflow}</option>}
+            {workflows.map((entry) => (
+              <option key={entry.name} value={entry.name}>
+                {entry.title ?? entry.name} ({entry.stages.length} stages)
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="grid-2">
           <div className="field">
             <label htmlFor="run-key">Ticket key</label>
@@ -103,6 +170,35 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
             </select>
           </div>
         </div>
+        {trackers.length > 0 && (
+          <div className="import">
+            <div className="field">
+              <label htmlFor="run-tracker">Import from</label>
+              <select
+                id="run-tracker"
+                value={tracker}
+                onChange={(event) => setTracker(event.target.value)}
+              >
+                {trackers.map((entry) => (
+                  <option key={entry.name} value={entry.name}>
+                    {entry.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className={`result ${importNote ? (importNote.ok ? "ok" : "bad") : "muted"}`} role="status">
+              {importNote?.text ?? "Fills the title and description from the ticket key above."}
+            </p>
+            <button
+              type="button"
+              className="btn"
+              disabled={importing}
+              onClick={() => void importTicket()}
+            >
+              {importing ? "Importing…" : "Import ticket"}
+            </button>
+          </div>
+        )}
         <div className="field">
           <label htmlFor="run-title">Title</label>
           <input

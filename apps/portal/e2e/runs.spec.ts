@@ -117,12 +117,12 @@ test("the approvals inbox lists waiting runs and takes a decision", async ({ pag
   await page.getByRole("link", { name: /Approvals/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Approvals" })).toBeVisible();
   const card = page.locator(".inbox > li", { hasText: title });
-  await expect(card).toContainText("Intent · attempt 1");
+  await expect(card).toContainText("Intent, attempt 1");
 
   await page.getByLabel("Acting as").fill("sam@example.test");
   await card.getByRole("button", { name: "Approve" }).click();
   // It moves on to the next approval of the same run.
-  await expect(card).toContainText("Review · attempt 1");
+  await expect(card).toContainText("Review, attempt 1");
 });
 
 test("starting a run without a ticket key shows the error by the field", async ({ page }) => {

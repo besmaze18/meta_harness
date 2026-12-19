@@ -38,16 +38,16 @@ export function ApprovalsPage({ inbox, error, actor, onActor, onDecided }: Props
           <li key={packet.approval_id + run.id} className="card approval" data-run-id={run.id}>
             <div className="inbox-head">
               <div>
-                <p className="eyebrow mono">
-                  {run.tracker_key} · {run.project}
+                <p className="context">
+                  {run.tracker_key}, {run.project}
                 </p>
                 <h2>
                   <a href={`#/runs/${run.id}`}>{run.title ?? run.tracker_key}</a>
                 </h2>
                 <p className="muted">
-                  {label(packet.stage)} · attempt {packet.attempt} · gate{" "}
-                  {packet.gate?.gate ?? "none"} {packet.gate?.passed ? "passed" : "not passed"} ·
-                  risk {packet.risk_class ?? "—"} · started {formatTime(run.created_at)}
+                  {label(packet.stage)}, attempt {packet.attempt}. Gate {packet.gate?.gate ?? "none"}{" "}
+                  {packet.gate?.passed ? "passed" : "not passed"}. Risk class{" "}
+                  {packet.risk_class ?? "not set"}. Started {formatTime(run.created_at)}.
                 </p>
               </div>
               <a className="btn" href={`#/runs/${run.id}`}>

@@ -48,6 +48,8 @@ services:
       S3_SECRET_KEY: harness-secret
       S3_BUCKET: artefacts
       BRANDING_FILE: /factory/branding.yaml
+      # Encrypts stored model keys and connector credentials. Set it outside development.
+      SECRETS_KEY: ${SECRETS_KEY:-}
       WORKFLOW_FILE: /factory/workflows/feature.yaml
       PROJECTS_FILE: /factory/projects.yaml
     ports: ["8000:8000"]
