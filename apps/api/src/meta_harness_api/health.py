@@ -33,7 +33,7 @@ def postgres_check(settings: Settings) -> Check:
     return check
 
 
-def _s3_client(settings: Settings) -> Any:
+def s3_client(settings: Settings) -> Any:
     return boto3.client(
         "s3",
         endpoint_url=settings.s3_endpoint_url,
@@ -50,7 +50,7 @@ def _s3_client(settings: Settings) -> Any:
 
 
 def _create_bucket_if_missing(settings: Settings) -> None:
-    client = _s3_client(settings)
+    client = s3_client(settings)
     try:
         client.head_bucket(Bucket=settings.s3_bucket)
     except ClientError as exc:
@@ -73,7 +73,7 @@ def object_store_check(settings: Settings) -> Check:
     """Passes when the artefact bucket exists. Reads only."""
 
     async def check() -> None:
-        client = _s3_client(settings)
+        client = s3_client(settings)
         await asyncio.to_thread(client.head_bucket, Bucket=settings.s3_bucket)
 
     return check

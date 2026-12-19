@@ -1,6 +1,7 @@
 """Workflow definitions: YAML in the factory repo, validated before compiling."""
 
 import hashlib
+import json
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
@@ -35,7 +36,9 @@ class RiskApproval(BaseModel):
 class Stage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    name: str | None = None  # shown to people; the id when absent
     kind: NodeKind
+    agent: str | None = None  # the catalogue agent that does this stage's work
     gate: str | None = None
     approval: Literal["always"] | RiskApproval | None = None
     # The workflow's default assignment for this stage's agent (invariant 4).
@@ -56,6 +59,8 @@ class Stage(BaseModel):
 class Workflow(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1)
+    title: str | None = None
+    description: str | None = None
     stages: list[Stage] = Field(min_length=1)
     digest: str = ""  # sha256 of the definition file, recorded on each run
 
@@ -79,6 +84,19 @@ class Workflow(BaseModel):
         """Where "send upstream" goes: the previous stage, or the first stage itself."""
         index = [s.id for s in self.stages].index(stage_id)
         return self.stages[max(index - 1, 0)]
+
+
+def workflow_digest(definition: dict[str, Any]) -> str:
+    """A stable hash of a definition, whatever order its keys were written in."""
+    canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def parse_workflow(definition: dict[str, Any]) -> Workflow:
+    """Validate a definition held as data (for example a saved one) and stamp its digest."""
+    workflow = Workflow.model_validate({k: v for k, v in definition.items() if k != "digest"})
+    body = workflow.model_dump(mode="json", exclude={"digest"}, exclude_none=True)
+    return workflow.model_copy(update={"digest": workflow_digest(body)})
 
 
 def load_workflow(path: Path) -> Workflow:

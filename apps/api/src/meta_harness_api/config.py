@@ -18,6 +18,7 @@ class Settings:
     workflow_file: str
     projects_file: str
     job_queue: str
+    secrets_key: str | None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -38,4 +39,5 @@ class Settings:
             workflow_file=env.get("WORKFLOW_FILE", "factory/workflows/feature.yaml"),
             projects_file=env.get("PROJECTS_FILE", "factory/projects.yaml"),
             job_queue=env.get("RUNNER_QUEUE", "default"),
+            secrets_key=env.get("SECRETS_KEY") or None,
         )

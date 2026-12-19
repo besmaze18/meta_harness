@@ -15,15 +15,19 @@ checkpointer may be imported.
 |---|---|---|
 | annotated-doc | MIT | runtime |
 | annotated-types | MIT | runtime |
+| anthropic | Apache-2.0 | runtime |
 | anyio | MIT | runtime |
 | asyncpg | Apache-2.0 | runtime |
 | boto3 | Apache-2.0 | runtime |
 | botocore | Apache-2.0 | runtime |
 | certifi | MPL-2.0 | runtime |
+| cffi | MIT-0 | runtime |
 | charset-normalizer | MIT | runtime |
 | click | BSD-3-Clause | runtime |
 | colorama | BSD-3-Clause | dev |
+| cryptography | Apache-2.0 OR BSD-3-Clause | runtime |
 | distro | Apache-2.0 | runtime |
+| docstring-parser | MIT | runtime |
 | fastapi | MIT | runtime |
 | h11 | MIT | runtime |
 | httpcore | BSD-3-Clause | runtime |
@@ -33,6 +37,7 @@ checkpointer may be imported.
 | httpx2-jsfetch | BSD-3-Clause | runtime |
 | idna | BSD-3-Clause | runtime |
 | iniconfig | MIT | dev |
+| jiter | MIT | runtime |
 | jmespath | MIT | runtime |
 | jsonpatch | BSD-3-Clause | runtime |
 | jsonpointer | BSD-3-Clause | runtime |
@@ -49,6 +54,7 @@ checkpointer may be imported.
 | ormsgpack | Apache-2.0 OR MIT | runtime |
 | packaging | Apache-2.0 OR BSD-2-Clause | runtime |
 | pluggy | MIT | dev |
+| pycparser | BSD-3-Clause | runtime |
 | pydantic | MIT | runtime |
 | pydantic-core | MIT | runtime |
 | pygments | BSD-2-Clause | dev |
@@ -83,6 +89,7 @@ Packages whose licence is outside the permitted list. Each needs the owner's agr
 |---|---|---|
 | typing-extensions | PSF-2.0 | Permissive, BSD-style; required by FastAPI and Pydantic. Owner to confirm |
 | certifi | MPL-2.0 | CA certificate bundle, required by the HTTP clients that LangGraph's dependencies pull in; used unmodified. Owner to confirm |
+| cffi | MIT-0 | MIT without the attribution clause, so more permissive than MIT; required by `cryptography`, which encrypts stored credentials. Owner to confirm |
 | meteorjson | MPL-2.0 AND (Apache-2.0 OR MIT) | JSON library required by LangGraph's client packages; used unmodified. Owner to confirm |
 
 ## Node packages

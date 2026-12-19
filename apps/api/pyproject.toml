@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "REST API, webhooks, approvals and the run view stream"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=1.0",
+    "cryptography>=45",
+    "httpx>=0.28",
     "asyncpg>=0.30",
     "boto3>=1.38",
     "fastapi>=0.115",

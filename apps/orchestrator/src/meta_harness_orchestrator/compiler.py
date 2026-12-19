@@ -7,6 +7,7 @@ no real work yet. The exception is a stage assigned to a harness: its work is
 a sandbox job, started or attached to by idempotency key (invariant 11).
 """
 
+import hashlib
 import json
 import re
 from collections.abc import Awaitable, Mapping
@@ -19,6 +20,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from meta_harness_contract import (
+    Executor,
+    ExecutorKind,
     ExecutorRequest,
     ExecutorResponse,
     InputFile,
@@ -31,7 +34,7 @@ from meta_harness_contract import (
 
 from . import routing
 from .definition import NodeKind, Project, Stage, Workflow
-from .ports import RunRecorder
+from .ports import AgentContext, AgentPort, AgentSpec, RunRecorder
 from .state import Decision, GateResult, RunState, RunStatus, approval_id
 
 
@@ -68,10 +71,16 @@ def _branch(state: RunState) -> str:
     return f"run/{ticket or 'ticket'}-{state['run_id'][:8]}"
 
 
-def _job_request(stage: Stage, state: RunState, attempt: int, project: Project) -> ExecutorRequest:
-    assert stage.executor is not None
-    inputs: list[InputFile] = []
-    if stage.executor.harness == "stub" and project.stub_script is not None:
+def _job_request(
+    stage: Stage,
+    state: RunState,
+    attempt: int,
+    project: Project,
+    executor: Executor,
+    handoff: list[InputFile],
+) -> ExecutorRequest:
+    inputs = list(handoff)
+    if executor.harness == "stub" and project.stub_script is not None:
         inputs.append(InputFile(name="stub_script.json", content=json.dumps(project.stub_script)))
     return ExecutorRequest(
         run_id=state["run_id"],
@@ -79,7 +88,7 @@ def _job_request(stage: Stage, state: RunState, attempt: int, project: Project) 
         attempt=attempt,
         agent=stage.id,
         idempotency_key=idempotency_key(state["run_id"], stage.id, attempt),
-        executor=stage.executor,
+        executor=executor,
         repo=Repo(url=project.repo.url, base_ref=project.repo.base_ref, branch=_branch(state)),
         inputs=inputs,
         checks=project.checks,
@@ -94,6 +103,8 @@ async def _run_job(
     recorder: RunRecorder,
     jobs: JobPort,
     projects: Mapping[str, Project],
+    executor: Executor,
+    handoff: list[InputFile],
 ) -> ExecutorResponse:
     """Start the stage's job, or attach to it if this node ran before, and wait.
 
@@ -104,7 +115,7 @@ async def _run_job(
     project = projects.get(state.get("project", ""))
     if project is None:
         raise ValueError(f"run {run_id} names no known project: {state.get('project')!r}")
-    request = _job_request(stage, state, attempt, project)
+    request = _job_request(stage, state, attempt, project, executor, handoff)
     key = f"{stage.id}:{attempt}"
     await recorder.record(
         run_id,
@@ -135,8 +146,90 @@ async def _run_job(
     return response
 
 
+def _context(state: RunState) -> AgentContext:
+    """What earlier stages produced, in the order they ran, plus any feedback."""
+    earlier = [
+        (stage_id, artefact["output"])
+        for stage_id, artefact in state.get("artefacts", {}).items()
+        if isinstance(artefact.get("output"), str)
+    ]
+    return AgentContext(
+        tracker_key=state.get("tracker_key", ""),
+        project=state.get("project", ""),
+        ticket=state["ticket"],
+        earlier=earlier,
+        feedback=state.get("feedback"),
+    )
+
+
+def _same_model(assigned: str, answered: str) -> bool:
+    """Providers often answer with a dated name for the model that was asked for."""
+    return answered.startswith(assigned) or assigned.startswith(answered)
+
+
+def _handoff(spec: AgentSpec, context: AgentContext) -> list[InputFile]:
+    """An agent's kit and context as files for a harness."""
+    files = [InputFile(name="instructions.md", content=spec.instructions or spec.role)]
+    files += [
+        InputFile(name=f"skill-{re.sub(r'[^A-Za-z0-9._-]+', '-', s.name)}.md", content=s.content)
+        for s in spec.skills
+    ]
+    files.append(InputFile(name="context.json", content=context.model_dump_json(indent=1)))
+    return files
+
+
+async def _run_agent(
+    stage: Stage,
+    state: RunState,
+    attempt: int,
+    recorder: RunRecorder,
+    agents: AgentPort,
+    spec: AgentSpec,
+) -> dict[str, Any]:
+    """One attempt on the agent's model. Returns what the stage adds to its artefact."""
+    run_id = state["run_id"]
+    key = f"{stage.id}:{attempt}"
+    output = await agents.complete(
+        run_id=run_id, stage=stage.id, attempt=attempt, spec=spec, context=_context(state)
+    )
+    # Invariant 14: record the model that answered, and fail the stage if it
+    # is not the one assigned.
+    matches = _same_model(output.assigned_model, output.answered_model)
+    await recorder.record(
+        run_id,
+        "model.call",
+        {
+            "stage": stage.id,
+            "attempt": attempt,
+            "agent": spec.name,
+            "provider": output.provider,
+            "assigned_model": output.assigned_model,
+            "answered_model": output.answered_model,
+            "model_matches": matches,
+            "usage": output.usage,
+            "latency_ms": output.latency_ms,
+            "output_sha256": hashlib.sha256(output.text.encode()).hexdigest(),
+            "output_chars": len(output.text),
+            "error": output.error,
+        },
+        key=f"{key}:model.call",
+    )
+    result: dict[str, Any] = {
+        "output": output.text,
+        "model": output.answered_model,
+        "model_matches": matches,
+    }
+    if output.error is not None:
+        result["error"] = output.error
+    return result
+
+
 def _work(
-    stage: Stage, recorder: RunRecorder, jobs: JobPort | None, projects: Mapping[str, Project]
+    stage: Stage,
+    recorder: RunRecorder,
+    jobs: JobPort | None,
+    projects: Mapping[str, Project],
+    agents: AgentPort | None,
 ) -> Node:
     async def work(state: RunState) -> dict[str, Any]:
         run_id = state["run_id"]
@@ -155,14 +248,31 @@ def _work(
             key=f"{key}:started",
         )
         artefact: dict[str, Any] = {"kind": stage.kind, "attempt": attempt}
-        if stage.runs_as_job and jobs is not None:
-            response = await _run_job(stage, state, attempt, recorder, jobs, projects)
+        spec = None
+        if stage.agent is not None and agents is not None:
+            spec = await agents.resolve(stage.agent)
+            if spec is None:
+                raise ValueError(f"stage {stage.id} names no known agent: {stage.agent!r}")
+            artefact["agent"] = spec.name
+        executor = stage.executor
+        handoff: list[InputFile] = []
+        if spec is not None and spec.executor == "harness":
+            executor = Executor(kind=ExecutorKind.HARNESS, harness=spec.harness)
+            handoff = _handoff(spec, _context(state))
+        if executor is not None and executor.kind is ExecutorKind.HARNESS and jobs is not None:
+            response = await _run_job(
+                stage, state, attempt, recorder, jobs, projects, executor, handoff
+            )
             artefact["job"] = response.model_dump(
                 mode="json",
                 include={"status", "reason", "branch", "commit_sha", "diff_stats", "evidence_uri"},
             )
+        elif spec is not None and agents is not None and spec.model is not None:
+            artefact |= await _run_agent(stage, state, attempt, recorder, agents, spec)
         else:
             artefact["placeholder"] = True
+            if spec is not None:
+                artefact["note"] = "the agent has no model assigned yet"
         update: dict[str, Any] = {
             "stage": stage.id,
             "attempts": {**state.get("attempts", {}), stage.id: attempt},
@@ -191,8 +301,13 @@ def _work(
 def _gate(stage: Stage, recorder: RunRecorder) -> Node:
     async def gate(state: RunState) -> dict[str, Any]:
         attempt = _attempt(state, stage)
-        job = state.get("artefacts", {}).get(stage.id, {}).get("job")
-        if job is None:
+        artefact = state.get("artefacts", {}).get(stage.id, {})
+        job = artefact.get("job")
+        if "output" in artefact:
+            # The agent's document must exist and come from the assigned model.
+            passed = bool(str(artefact["output"]).strip()) and artefact.get("model_matches", True)
+            result = GateResult(gate=stage.gate, passed=passed, evidence_uri=None)
+        elif job is None:
             # Placeholder: a stage with no job passes. Real gates arrive in T05.
             result = GateResult(gate=stage.gate, passed=True, evidence_uri=None)
         else:
@@ -230,7 +345,7 @@ def _approval(stage: Stage, recorder: RunRecorder) -> Node:
             "risk_class": state.get("risk_class"),
             "gate": state.get("gate"),
             "artefact": state.get("artefacts", {}).get(stage.id),
-            "summary": f"Stage {stage.id}, attempt {attempt}, is ready for a decision.",
+            "summary": f"{stage.name or stage.id}, attempt {attempt}, is ready for a decision.",
             "cost_so_far": None,
         }
         await recorder.record(
@@ -274,6 +389,7 @@ def compile_workflow(
     checkpointer: BaseCheckpointSaver[Any],
     jobs: JobPort | None = None,
     projects: Mapping[str, Project] | None = None,
+    agents: AgentPort | None = None,
 ) -> CompiledStateGraph[RunState, None, RunState, RunState]:
     graph = StateGraph(RunState)
     graph.add_node("begin", _begin(workflow, recorder))
@@ -281,7 +397,7 @@ def compile_workflow(
     graph.add_edge("begin", workflow.stages[0].id)
 
     for stage in workflow.stages:
-        graph.add_node(stage.id, _work(stage, recorder, jobs, projects or {}))
+        graph.add_node(stage.id, _work(stage, recorder, jobs, projects or {}, agents))
         graph.add_node(routing.gate_node(stage), _gate(stage, recorder))
         graph.add_edge(stage.id, routing.gate_node(stage))
         graph.add_conditional_edges(

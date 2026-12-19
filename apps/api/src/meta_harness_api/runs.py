@@ -15,6 +15,8 @@ from meta_harness_orchestrator import (
     RunBusyError,
     RunStatus,
     StaleApprovalError,
+    Workflow,
+    parse_workflow,
 )
 
 from . import ledger
@@ -29,6 +31,7 @@ class RunCreate(BaseModel):
     tracker_key: str = Field(min_length=1, max_length=200)
     project: str = Field(min_length=1, max_length=200)
     title: str | None = Field(default=None, max_length=500)
+    workflow: str = Field(default="feature", min_length=1, max_length=200)
     ticket: dict[str, Any] = Field(default_factory=dict)
     start: bool = True  # false creates the record only; POST /runs/{id}/start begins it
 
@@ -50,6 +53,7 @@ class Run(BaseModel):
     risk_class: str | None
     status: str
     current_stage: str | None
+    workflow: str | None
     created_at: datetime
 
 
@@ -61,14 +65,55 @@ def _orchestrator(request: Request) -> Orchestrator:
     return request.app.state.orchestrator
 
 
-async def interrupted_run_ids(pool: Pool) -> list[str]:
-    """Runs a stopped process left unfinished and not waiting on a person."""
+async def _stored_workflow(conn: Conn, digest: str | None) -> Workflow | None:
+    """The definition a run started on. None for a run from before workflows
+    were stored, which follows the orchestrator's default."""
+    if digest is None:
+        return None
+    definition = await conn.fetchval(
+        "SELECT definition FROM workflow_version WHERE digest = $1", digest
+    )
+    return parse_workflow(definition) if definition is not None else None
+
+
+async def _workflow_of(request: Request, row: Record) -> Workflow | None:
+    cache: dict[str, Workflow | None] = request.app.state.workflow_cache
+    digest = row["workflow_digest"]
+    if digest not in cache:
+        async with _pool(request).acquire() as conn:
+            cache[digest] = await _stored_workflow(conn, digest)
+    return cache[digest]
+
+
+async def _current_workflow(conn: Conn, name: str) -> Workflow:
+    """The workflow as it is saved now, with this version kept for the run."""
+    row = await conn.fetchrow("SELECT definition, digest FROM workflow WHERE name = $1", name)
+    if row is None:
+        raise HTTPException(status_code=422, detail=f"unknown workflow: {name}")
+    await conn.execute(
+        "INSERT INTO workflow_version (digest, name, definition) VALUES ($1, $2, $3) "
+        "ON CONFLICT (digest) DO NOTHING",
+        row["digest"],
+        name,
+        row["definition"],
+    )
+    return parse_workflow(row["definition"])
+
+
+async def interrupted_runs(pool: Pool) -> list[str | tuple[str, Workflow]]:
+    """Runs a stopped process left unfinished and not waiting on a person,
+    each with the definition it follows."""
+    found: list[str | tuple[str, Workflow]] = []
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            "SELECT id FROM run WHERE status = ANY($1::text[]) ORDER BY created_at",
+            "SELECT id, workflow_digest FROM run WHERE status = ANY($1::text[]) "
+            "ORDER BY created_at",
             [str(RunStatus.RUNNING), str(RunStatus.ERROR)],
         )
-    return [str(r["id"]) for r in rows]
+        for row in rows:
+            workflow = await _stored_workflow(conn, row["workflow_digest"])
+            found.append(str(row["id"]) if workflow is None else (str(row["id"]), workflow))
+    return found
 
 
 def _run(row: Record) -> Run:
@@ -95,10 +140,11 @@ async def create_run(
         raise HTTPException(status_code=422, detail=f"unknown project: {body.project}")
     run_id = uuid4()
     async with _pool(request).acquire() as conn, conn.transaction():
+        workflow = await _current_workflow(conn, body.workflow)
         row = await conn.fetchrow(
-            "INSERT INTO run "
-            "(id, tracker_key, project, title, status, ticket, created_at, idempotency_key) "
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
+            "INSERT INTO run (id, tracker_key, project, title, status, ticket, created_at, "
+            "idempotency_key, workflow, workflow_digest) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) "
             "ON CONFLICT (idempotency_key) DO NOTHING RETURNING *",
             run_id,
             body.tracker_key,
@@ -108,6 +154,8 @@ async def create_run(
             body.ticket,
             datetime.now(UTC),
             idempotency_key,
+            workflow.name,
+            workflow.digest,
         )
         if row is None:
             response.status_code = 200
@@ -126,6 +174,8 @@ async def create_run(
                 "project": body.project,
                 "title": body.title,
                 "ticket": body.ticket,
+                "workflow": workflow.name,
+                "workflow_digest": workflow.digest,
             },
         )
         await ledger.append(
@@ -136,8 +186,13 @@ async def create_run(
             payload={"from": None, "to": STATUS_CREATED},
         )
     if body.start:
+        ticket = {"title": body.title, **body.ticket}
         await _orchestrator(request).start(
-            str(run_id), body.ticket, project=body.project, tracker_key=body.tracker_key
+            str(run_id),
+            ticket,
+            project=body.project,
+            tracker_key=body.tracker_key,
+            workflow=workflow,
         )
     return _run(row)
 
@@ -151,7 +206,11 @@ async def start_run(run_id: UUID, request: Request) -> Run:
         raise HTTPException(status_code=409, detail=f"run is {row['status']}, not created")
     try:
         await _orchestrator(request).start(
-            str(run_id), row["ticket"], project=row["project"], tracker_key=row["tracker_key"]
+            str(run_id),
+            {"title": row["title"], **row["ticket"]},
+            project=row["project"],
+            tracker_key=row["tracker_key"],
+            workflow=await _workflow_of(request, row),
         )
     except RunBusyError:
         raise HTTPException(status_code=409, detail="run is already starting") from None
@@ -164,27 +223,13 @@ async def projects(request: Request) -> list[str]:
     return sorted(_orchestrator(request).projects)
 
 
-@router.get("/workflow")
-async def workflow(request: Request) -> dict[str, Any]:
-    """The lane runs follow: its stages in order, for the run view."""
-    definition = _orchestrator(request).workflow
-    return {
-        "name": definition.name,
-        "stages": [
-            {
-                "id": stage.id,
-                "kind": str(stage.kind),
-                "gate": stage.gate,
-                "executor": stage.executor.harness if stage.executor else None,
-                "approval": None
-                if stage.approval is None
-                else "always"
-                if stage.approval == "always"
-                else {"risk_classes": stage.approval.risk_classes},
-            }
-            for stage in definition.stages
-        ],
-    }
+@router.get("/runs/{run_id}/workflow")
+async def run_workflow(run_id: UUID, request: Request) -> dict[str, Any]:
+    """The lane this run follows: the definition it started on."""
+    async with _pool(request).acquire() as conn:
+        row = await _fetch_run(conn, run_id)
+    definition = await _workflow_of(request, row) or _orchestrator(request).workflow
+    return definition.model_dump(mode="json", exclude_none=True)
 
 
 @router.get("/approvals")
@@ -197,7 +242,9 @@ async def approvals_inbox(request: Request) -> list[dict[str, Any]]:
         )
     inbox: list[dict[str, Any]] = []
     for row in rows:
-        packet = await _orchestrator(request).pending_approval(str(row["id"]))
+        packet = await _orchestrator(request).pending_approval(
+            str(row["id"]), await _workflow_of(request, row)
+        )
         if packet is not None:
             inbox.append({"run": _run(row).model_dump(mode="json"), "packet": packet})
     return inbox
@@ -207,8 +254,10 @@ async def approvals_inbox(request: Request) -> list[dict[str, Any]]:
 async def pending_approval(run_id: UUID, request: Request) -> dict[str, Any]:
     """The review packet the run is waiting on."""
     async with _pool(request).acquire() as conn:
-        await _fetch_run(conn, run_id)
-    packet = await _orchestrator(request).pending_approval(str(run_id))
+        row = await _fetch_run(conn, run_id)
+    packet = await _orchestrator(request).pending_approval(
+        str(run_id), await _workflow_of(request, row)
+    )
     if packet is None:
         raise HTTPException(status_code=404, detail="run is not waiting for a decision")
     return packet
@@ -224,7 +273,7 @@ async def decide(run_id: UUID, body: DecisionBody, request: Request) -> Run:
     async with _pool(request).acquire() as conn:
         row = await _fetch_run(conn, run_id)
     try:
-        await _orchestrator(request).decide(str(run_id), decision)
+        await _orchestrator(request).decide(str(run_id), decision, await _workflow_of(request, row))
     except NoPendingApprovalError:
         raise HTTPException(status_code=409, detail="run is not waiting for a decision") from None
     except StaleApprovalError as exc:

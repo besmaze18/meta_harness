@@ -270,15 +270,17 @@ async def test_a_run_that_died_mid_stage_is_recovered_on_restart(
         assert statuses[-1] == "awaiting_approval"
 
 
-async def test_the_workflow_endpoint_lists_the_lane() -> None:
+async def test_a_run_reports_the_lane_it_follows() -> None:
     async with running_api() as client:
-        lane = (await client.get("/workflow")).json()
+        run_id = await _start(client)
+        lane = (await client.get(f"/runs/{run_id}/workflow")).json()
         assert lane["name"] == "feature"
         assert [s["id"] for s in lane["stages"]] == STAGES
         by_id = {s["id"]: s for s in lane["stages"]}
         assert by_id["intent"]["approval"] == "always"
+        assert by_id["intent"]["agent"] == "business-analyst"
         assert by_id["spec"]["approval"] == {"risk_classes": ["R2"]}
-        assert by_id["build"]["approval"] is None and by_id["build"]["gate"] == "G4"
+        assert "approval" not in by_id["build"] and by_id["build"]["gate"] == "G4"
 
 
 async def test_the_inbox_lists_runs_waiting_on_a_person_and_drops_decided_ones() -> None:
