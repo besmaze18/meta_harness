@@ -27,7 +27,7 @@
 | Service | Responsibility | Built on |
 |---|---|---|
 | `api` | REST API, webhooks, approvals, registry index, server-sent events for the run view | Python, FastAPI |
-| `orchestrator` | Compiles workflow definitions to graphs; executes, checkpoints, interrupts, resumes | LangGraph library |
+| `orchestrator` | Compiles workflow definitions to graphs; executes, checkpoints, interrupts, resumes | LangGraph library; our own checkpoint saver on asyncpg |
 | `runner` | Owns sandbox jobs: clones the repository, creates the sandbox, generates the kit, drives the harness adapter, captures evidence and transcript, pushes the branch | Python; Docker or Kubernetes Jobs through the Sandbox port |
 | `portal` | The nine modules in the spec | React, TypeScript |
 | `gateway` | Keys, routing, fallback, budgets and logs for model calls it carries | LiteLLM by default, pinned by digest; replaceable behind the Models port (spec §13) |
@@ -161,12 +161,21 @@ Model names live only in assignment tables and presets.
 | `gate_result` | Stage execution, gate, pass / fail, evidence URI |
 | `approval` | Run, gate, packet URI, decision, actor, comment, timestamp |
 | `ledger_event` | Append-only: every transition, model call, policy decision, connector side effect, human decision |
+| `ledger_chain_head` | Each chain's recorded length and last hash; `sealed` once the run is anchored |
 | `registry_entry` | Kind (skill, agent), name, version, digest, source commit, status |
 | `policy_decision` | Input digest, policy version, result |
-| `sandbox_job` | Idempotency key, run, stage, attempt, status, sandbox reference, started / ended |
+| `sandbox_job` | Idempotency key, run, stage, attempt, queue, status, request, response, sandbox reference, runner, heartbeat, started / ended (A20) |
 | `side_effect` | Idempotency key, connector, operation, external reference, status |
+| `model` | Name, provider, model id, endpoint, encrypted key, settings (A23, A26) |
+| `model_key` | Model, scope (person, group, role), subject, note, encrypted key (A28) |
+| `person` | Name they act under, full name, role, groups |
+| `skill` | Name, description, guidance text |
+| `agent` | Name, role, instructions, executor (model or harness), model, skills |
+| `workflow`, `workflow_version` | The current definition and every saved version, by digest (A24) |
+| `connector` | Name, kind, settings, encrypted credential, last check |
+| `agent_output` | Run, stage, attempt, agent, assigned and answering model, prompt, answer, usage (A27) |
 
-Checkpoints use the library's own Postgres tables. `ledger_event` rows are never updated or deleted. The hash chain is per run: each row stores the hash of the previous row of the same run, so concurrent runs do not serialise on one chain and an export can prove a run's chain is intact. When a run ends, its final hash is written as an anchor row on a global chain (`run_id` null), which fixes the order of completed runs.
+Checkpoints are stored by our own saver in the `checkpoint` and `checkpoint_write` tables (A19). `ledger_event` rows are never updated or deleted. The hash chain is per run: each row stores the hash of the previous row of the same run, so concurrent runs do not serialise on one chain and an export can prove a run's chain is intact. When a run ends, its final hash is written as an anchor row on a global chain (`run_id` null), which fixes the order of completed runs.
 
 ## 9. Repositories
 
@@ -233,6 +242,7 @@ Sandbox Jobs run in their own namespace with a default-deny NetworkPolicy. Egres
 - The only route to an environment is a reviewed PR to the config repo; the meta harness holds no cluster-admin credential for the target environment.
 - Hold-out tests live in object storage only, never in the repository or a branch. They run in a fresh sandbox at the Test stage; on failure only the verdict and scenario names return to Build.
 - Images, the gateway and harness versions are pinned by digest or exact version.
+- Two database roles. The owner role runs migrations. The services connect as a runtime role that can insert and read `ledger_event` but not update, delete or truncate it, and cannot disable its triggers. Each chain's head is recorded in `ledger_chain_head`, and a finished run's head is anchored on the global chain, so an export also detects removed trailing rows.
 
 Known weakness in v1: the Kiro key is one shared secret, not a per-run credential.
 
@@ -261,4 +271,14 @@ Known weakness in v1: the Kiro key is one shared secret, not a per-run credentia
 | A15 | SeaweedFS is the S3-compatible store in the Compose stack | MinIO and Garage are AGPL, outside the permitted licences |
 | A16 | Registry entries are signed with cosign and a held key pair, not keyless | Works without internet access |
 | A17 | The ledger hash chain is per run, with a global anchor row at run end | One global chain would serialise every write |
+| A19 | The Postgres checkpoint saver is our own, on asyncpg (owner, 18 Dec) | The upstream saver depends on psycopg, which is LGPL-3.0 |
+| A20 | The `sandbox_job` table is the job queue. A runner process claims a queued job, keeps a heartbeat on it and stores the result; the orchestrator inserts the row (or finds it there) and waits. A job whose heartbeat stops is failed as an error and the stage runs again as a new attempt, three at most (19 Dec) | Postgres is already there, so no broker is needed; the job outlives the orchestrator because another process owns it |
+| A21 | The harness sees a plain directory of files. The git data sits beside the workspace, on the runner's side, and the runner runs `git` with hooks off | Nothing the agent writes is executed by git, and no remote or credential exists inside the sandbox |
+| A22 | Locally the runner reaches Docker through a socket proxy that allows container calls only, and sandboxes mount their job's directories as sub-paths of one named volume | The runner needs no host paths and no wider access to the daemon |
+| A23 | Models, skills, agents, workflows and connectors are rows that people edit in the portal (the catalogue). The YAML in the factory repo seeds an empty catalogue and stays the reviewed source for a client's defaults. Each change appends `catalog.changed` to the ledger (19 Dec) | The owner sets up workflows and agents for any kind of work without a deploy; the ledger still shows who changed what the lane runs |
+| A24 | A run keeps the workflow definition it started on. Saving a workflow adds a version; graphs are compiled per definition digest | Editing a workflow never changes a run that is already moving |
+| A25 | Until the gateway service lands, the control plane calls models itself through four adapters behind one function: Anthropic, any OpenAI-compatible endpoint (which is also how a gateway plugs in), Bedrock and a stub. Every call appends `model.call` with the assigned and the answering model | Any model can be connected today; the gateway replaces the adapters without touching graphs (invariant 4) |
+| A26 | Model keys and connector credentials are encrypted with `SECRETS_KEY` before they are stored, are never returned by the API, and are used only inside the control plane | Invariant 7: an agent, a sandbox and a browser never hold them |
+| A27 | A model agent's answer is stored in `agent_output` by run, stage and attempt, and a resumed run reads it back in place of calling the model again | Invariant 6 |
+| A28 | A model can hold extra keys for a person, a group or a role. A run records who started it, and each model call uses the narrowest key that fits that person (person, then group, then role, then the shared key). `model.call` records the scope used, never the key. Self-hosted servers and a LiteLLM proxy connect through the OpenAI-compatible adapter; a proxy's virtual keys are stored like any other key (19 Dec) | Spend and limits follow the team or person that asked for the work; keys still stay in the control plane (invariant 7). Until sign-in exists, the person is the name entered in the portal, so this allots keys and does not yet prove identity |
 | A18 | Until T06 the factory repository is the `factory/` folder of the code repository | One repository to start; it is split out when the governance pipeline needs its own |

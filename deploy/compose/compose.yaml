@@ -1,0 +1,129 @@
+# Local stack. Development credentials only; real deployments inject secrets.
+# Images are pinned by digest (SPEC section 8, supply chain).
+name: meta-harness
+
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+    environment:
+      POSTGRES_USER: harness
+      POSTGRES_PASSWORD: harness
+      POSTGRES_DB: harness
+    ports: ["5432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Creates the runtime role on a fresh volume (run `down -v` to recreate).
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-runtime-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harness -d harness"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3-compatible object store. SeaweedFS is Apache-2.0 (ARCHITECTURE A15).
+  object-store:
+    image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports: ["8333:8333"]
+    volumes:
+      - object-data:/data
+      - ./s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    environment:
+      # The service runs as harness_app, which cannot change or remove ledger rows.
+      DATABASE_URL: postgresql://harness_app:harness-app@postgres:5432/harness
+      MIGRATION_DATABASE_URL: postgresql://harness:harness@postgres:5432/harness
+      RUNTIME_DB_ROLE: harness_app
+      S3_ENDPOINT_URL: http://object-store:8333
+      S3_ACCESS_KEY: harness
+      S3_SECRET_KEY: harness-secret
+      S3_BUCKET: artefacts
+      BRANDING_FILE: /factory/branding.yaml
+      # Encrypts stored model keys and connector credentials. Set it outside development.
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      WORKFLOW_FILE: /factory/workflows/feature.yaml
+      PROJECTS_FILE: /factory/projects.yaml
+    ports: ["8000:8000"]
+    read_only: true
+    volumes: ["../../factory:/factory:ro"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      object-store: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 3s
+      timeout: 6s
+      retries: 30
+
+  # Gives the runner the few Docker calls it needs (containers only), and
+  # nothing else on the socket.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy@sha256:411fc62cb99f22a1f50d65d8afee6d8c45de5924fa716d1897bcadb5b8bbe19f
+    environment:
+      CONTAINERS: 1
+      POST: 1
+      DISABLE_IPV6: 1  # listen on IPv4 only; some hosts have no IPv6
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+
+  # Pulls the sandbox image once, so the runner never needs to.
+  sandbox-image:
+    image: &sandbox-image python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+    command: ["true"]
+
+  # Owns sandbox jobs: clones, runs the harness and the checks in a sandbox,
+  # writes the evidence, pushes the branch (ARCHITECTURE A20).
+  runner:
+    build:
+      context: ../..
+      dockerfile: apps/runner/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://harness_app:harness-app@postgres:5432/harness
+      S3_ENDPOINT_URL: http://object-store:8333
+      S3_ACCESS_KEY: harness
+      S3_SECRET_KEY: harness-secret
+      S3_BUCKET: artefacts
+      DOCKER_HOST: tcp://docker-proxy:2375
+      SANDBOX_IMAGE: *sandbox-image
+      # Sandboxes mount their job's directories from this volume.
+      JOBS_VOLUME: meta-harness-jobs
+      # A small fixture repository for the demo project.
+      SEED_FIXTURE_REPO: "1"
+    read_only: true
+    tmpfs: ["/tmp"]
+    volumes:
+      - jobs:/var/lib/meta-harness/jobs
+      - repos:/var/lib/meta-harness/repos
+    depends_on:
+      api: { condition: service_healthy }
+      docker-proxy: { condition: service_started }
+      sandbox-image: { condition: service_completed_successfully }
+
+  portal:
+    build:
+      context: ../../apps/portal
+    ports: ["8080:8080"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 6s
+      retries: 30
+
+volumes:
+  postgres-data:
+  object-data:
+  jobs:
+    name: meta-harness-jobs
+  repos:

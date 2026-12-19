@@ -1,0 +1,43 @@
+# The feature lane (SPEC section 4). Compiled to a graph at start-up.
+# kind: the stage's node kind (ARCHITECTURE section 4).
+# approval: "always", or a list of risk classes that need a person.
+name: feature
+title: Feature delivery
+description: A ticket becomes a deployed change, with an approval at each handover.
+stages:
+  - id: intake
+    kind: rule
+  - id: intent
+    name: Intent
+    kind: agent
+    agent: business-analyst
+    gate: G1
+    approval: always
+  - id: spec
+    name: Specification
+    kind: agent
+    agent: product-owner
+    gate: G3
+    approval:
+      risk_classes: [R2]
+  - id: build
+    kind: agent
+    gate: G4
+    # The default assignment. The stub harness applies the project's scripted
+    # edits; a real harness replaces it by changing these two lines.
+    executor:
+      kind: harness
+      harness: stub
+  - id: review
+    name: Review
+    kind: agent
+    agent: code-reviewer
+    gate: G5
+    approval: always
+  - id: test
+    kind: tool
+    gate: G6
+  - id: deploy
+    kind: tool
+    gate: G7
+    approval: always

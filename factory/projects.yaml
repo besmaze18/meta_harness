@@ -1,0 +1,33 @@
+# Projects the lane can work on. A repository url without a scheme is a bare
+# repository in the runner's repositories directory.
+demo:
+  repo:
+    url: demo.git
+    base_ref: main
+  # The Build gate (G4): the runner executes these and keeps their output as evidence.
+  checks:
+    - name: unit tests
+      command: [python3, -m, unittest, discover, -v]
+  protected_paths:
+    - tests/test_fees.py
+  # What the stub harness does in place of a model, for trials.
+  stub_script:
+    steps:
+      - write:
+          path: permits/renewal.py
+          content: |
+            def can_renew(days_left: int) -> bool:
+                """A permit can be renewed in its last 30 days."""
+                return days_left <= 30
+      - write:
+          path: tests/test_renewal.py
+          content: |
+            import unittest
+
+            from permits.renewal import can_renew
+
+
+            class Renewal(unittest.TestCase):
+                def test_window(self) -> None:
+                    self.assertTrue(can_renew(10))
+                    self.assertFalse(can_renew(90))

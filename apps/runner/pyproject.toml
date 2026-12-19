@@ -1,0 +1,21 @@
+[project]
+name = "meta-harness-runner"
+version = "0.1.0"
+description = "Runs sandbox jobs: clone, harness, checks, evidence, push"
+requires-python = ">=3.12"
+dependencies = [
+    "asyncpg>=0.30",
+    "boto3>=1.38",
+    "meta-harness-contract",
+    "pydantic>=2.10",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meta_harness_runner"]
+
+[tool.uv.sources]
+meta-harness-contract = { workspace = true }

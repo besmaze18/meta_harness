@@ -157,7 +157,7 @@ Consequences of harness-native access, to state plainly wherever the AWS bundle 
 
 | Area | Requirement |
 |---|---|
-| Stack | Open source, permissively licensed: MIT, Apache-2.0, BSD, PostgreSQL. No AI-specific partner services **[Decided]**. The orchestrator is our own service embedding the MIT `langgraph` library and its Postgres checkpointer, with no dependency on the Agent Server package or any hosted LangGraph product |
+| Stack | Open source, permissively licensed: MIT, Apache-2.0, BSD, PostgreSQL. No AI-specific partner services **[Decided]**. The orchestrator is our own service embedding the MIT `langgraph` library and its Postgres checkpointer, with no dependency on the Agent Server package or any hosted LangGraph product. The checkpoint saver is our own (the upstream Postgres saver needs an LGPL driver) |
 | Infrastructure | A container runtime and Postgres are the only infrastructure dependencies, managed or self-run **[Decided]**; S3-compatible object storage for artefacts |
 | Deployment | Two supported targets from the same images: Compose on one hardened Linux VM (pilot grade, single node) and a Helm chart on Kubernetes. One instance per client; projects inside it |
 | Portability | Same stack on another cluster with configuration changes and bounded migration work, proven by the conformance suite **[Decided]** |
