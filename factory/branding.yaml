@@ -1,8 +1,10 @@
 # White-label settings (FR-19). Change these to rebrand; no code change needed.
+# The portal derives its surfaces and borders from background and text, so a
+# light or a dark pair both work.
 name: Meta Harness
 logo_text: MH
 colours:
-  primary: "#1f4e79"
-  accent: "#2e8b57"
-  background: "#f5f6f8"
-  text: "#1b1f24"
+  primary: "#1E293B"
+  accent: "#22C55E"
+  background: "#0F172A"
+  text: "#F8FAFC"

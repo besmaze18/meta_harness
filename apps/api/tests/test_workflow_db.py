@@ -268,3 +268,29 @@ async def test_a_run_that_died_mid_stage_is_recovered_on_restart(
         statuses = [e["payload"]["to"] for e in events if e["kind"] == "run.status_changed"]
         assert statuses[:4] == ["created", "running", "running", "error"]
         assert statuses[-1] == "awaiting_approval"
+
+
+async def test_the_workflow_endpoint_lists_the_lane() -> None:
+    async with running_api() as client:
+        lane = (await client.get("/workflow")).json()
+        assert lane["name"] == "feature"
+        assert [s["id"] for s in lane["stages"]] == STAGES
+        by_id = {s["id"]: s for s in lane["stages"]}
+        assert by_id["intent"]["approval"] == "always"
+        assert by_id["spec"]["approval"] == {"risk_classes": ["R2"]}
+        assert by_id["build"]["approval"] is None and by_id["build"]["gate"] == "G4"
+
+
+async def test_the_inbox_lists_runs_waiting_on_a_person_and_drops_decided_ones() -> None:
+    async with running_api() as client:
+        run_id = await _start(client)
+        await _wait_for_approval(client, run_id, "intent:1")
+        inbox = (await client.get("/approvals")).json()
+        mine = [item for item in inbox if item["run"]["id"] == run_id]
+        assert len(mine) == 1 and mine[0]["packet"]["approval_id"] == "intent:1"
+        assert mine[0]["run"]["tracker_key"] == "DEMO-7"
+
+        await _decide(client, run_id, "intent:1", "reject", "No.")
+        await _wait(client, run_id, "rejected")
+        inbox = (await client.get("/approvals")).json()
+        assert run_id not in [item["run"]["id"] for item in inbox]

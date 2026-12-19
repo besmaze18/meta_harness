@@ -1,120 +1,106 @@
-import { useCallback, useEffect, useState } from "react";
-import { type Branding, type Run, fetchBranding, fetchRuns } from "./api";
-
-const REFRESH_MS = 5000;
+import { useEffect, useId, useState } from "react";
+import { type Branding, type Workflow, api } from "./api";
+import { InboxIcon, RunsIcon } from "./components/icons";
+import { useActor, usePolling, useRoute } from "./hooks";
+import { ApprovalsPage } from "./pages/ApprovalsPage";
+import { RunPage } from "./pages/RunPage";
+import { RunsPage } from "./pages/RunsPage";
 
 function applyBranding(branding: Branding): void {
   document.title = branding.name;
   const style = document.documentElement.style;
-  style.setProperty("--primary", branding.colours.primary);
-  style.setProperty("--accent", branding.colours.accent);
-  style.setProperty("--background", branding.colours.background);
-  style.setProperty("--text", branding.colours.text);
-}
-
-function label(value: string): string {
-  const words = value.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  style.setProperty("--brand-primary", branding.colours.primary);
+  style.setProperty("--color-accent", branding.colours.accent);
+  style.setProperty("--color-background", branding.colours.background);
+  style.setProperty("--color-foreground", branding.colours.text);
 }
 
 export function App() {
+  const route = useRoute();
   const [branding, setBranding] = useState<Branding | null>(null);
-  const [runs, setRuns] = useState<Run[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      setRuns(await fetchRuns());
-      setError(null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, []);
+  const [workflow, setWorkflow] = useState<Workflow | null>(null);
+  const [actor, setActor] = useActor();
+  const inbox = usePolling(api.inbox, 3000);
+  const actorId = useId();
 
   useEffect(() => {
-    fetchBranding()
+    api
+      .branding()
       .then((loaded) => {
         applyBranding(loaded);
         setBranding(loaded);
       })
       .catch(() => undefined);
+    api
+      .workflow()
+      .then(setWorkflow)
+      .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+  const runMatch = /^\/runs\/([0-9a-f-]{36})$/.exec(route);
+  const section = route.startsWith("/approvals") ? "approvals" : "runs";
+  const waiting = inbox.data?.length ?? 0;
 
   return (
     <div className="shell">
-      <header className="topbar">
-        <span className="logo" aria-hidden="true">
-          {branding?.logo_text ?? ""}
-        </span>
-        <span className="product" data-testid="product-name">
-          {branding?.name ?? ""}
-        </span>
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="logo" aria-hidden="true">
+            {branding?.logo_text ?? ""}
+          </span>
+          <span className="product" data-testid="product-name">
+            {branding?.name ?? ""}
+          </span>
+        </div>
         <nav aria-label="Main">
-          <a className="active" href="/">
-            Runs
+          <a href="#/runs" aria-current={section === "runs" ? "page" : undefined}>
+            <RunsIcon /> Runs
+          </a>
+          <a href="#/approvals" aria-current={section === "approvals" ? "page" : undefined}>
+            <InboxIcon /> Approvals
+            {waiting > 0 && (
+              <span className="badge" data-testid="inbox-count">
+                <span className="sr-only">waiting: </span>
+                {waiting}
+              </span>
+            )}
           </a>
         </nav>
-      </header>
-
-      <main>
-        <div className="heading">
-          <h1>Runs</h1>
-          <button type="button" onClick={() => void refresh()}>
-            Refresh
-          </button>
+        <div className="actor">
+          <label htmlFor={actorId}>Acting as</label>
+          <input
+            id={actorId}
+            value={actor}
+            onChange={(event) => setActor(event.target.value)}
+            placeholder="Your name"
+            autoComplete="name"
+          />
+          <p className="hint">Recorded on every decision you make.</p>
         </div>
+      </aside>
 
-        {error && (
-          <p className="notice error" role="alert">
-            The run list could not be loaded: {error}
-          </p>
-        )}
-
-        {runs === null && !error && <p className="notice">Loading runs…</p>}
-
-        {runs !== null && runs.length === 0 && (
-          <p className="notice">No runs yet. A run appears here as soon as one is started.</p>
-        )}
-
-        {runs !== null && runs.length > 0 && (
-          <table data-testid="runs-table">
-            <thead>
-              <tr>
-                <th scope="col">Ticket</th>
-                <th scope="col">Title</th>
-                <th scope="col">Project</th>
-                <th scope="col">Risk class</th>
-                <th scope="col">Stage</th>
-                <th scope="col">Status</th>
-                <th scope="col">Started</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id} data-run-id={run.id}>
-                  <td className="key">{run.tracker_key}</td>
-                  <td>{run.title ?? "—"}</td>
-                  <td>{run.project}</td>
-                  <td>{run.risk_class ?? "Not classified"}</td>
-                  <td>{run.current_stage ? label(run.current_stage) : "—"}</td>
-                  <td>
-                    <span className={`status status-${run.status}`}>{label(run.status)}</span>
-                  </td>
-                  <td>{formatTime(run.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <main id="main" tabIndex={-1}>
+        {runMatch?.[1] ? (
+          <RunPage
+            key={runMatch[1]}
+            runId={runMatch[1]}
+            workflow={workflow}
+            actor={actor}
+            onActor={setActor}
+          />
+        ) : section === "approvals" ? (
+          <ApprovalsPage
+            inbox={inbox.data}
+            error={inbox.error}
+            actor={actor}
+            onActor={setActor}
+            onDecided={() => void inbox.refresh()}
+          />
+        ) : (
+          <RunsPage />
         )}
       </main>
     </div>

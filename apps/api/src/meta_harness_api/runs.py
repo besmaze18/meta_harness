@@ -152,6 +152,44 @@ async def start_run(run_id: UUID, request: Request) -> Run:
     return _run(row)
 
 
+@router.get("/workflow")
+async def workflow(request: Request) -> dict[str, Any]:
+    """The lane runs follow: its stages in order, for the run view."""
+    definition = _orchestrator(request).workflow
+    return {
+        "name": definition.name,
+        "stages": [
+            {
+                "id": stage.id,
+                "kind": str(stage.kind),
+                "gate": stage.gate,
+                "approval": None
+                if stage.approval is None
+                else "always"
+                if stage.approval == "always"
+                else {"risk_classes": stage.approval.risk_classes},
+            }
+            for stage in definition.stages
+        ],
+    }
+
+
+@router.get("/approvals")
+async def approvals_inbox(request: Request) -> list[dict[str, Any]]:
+    """Every run waiting on a person, oldest first, with its review packet."""
+    async with _pool(request).acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM run WHERE status = $1 ORDER BY created_at LIMIT 200",
+            str(RunStatus.AWAITING_APPROVAL),
+        )
+    inbox: list[dict[str, Any]] = []
+    for row in rows:
+        packet = await _orchestrator(request).pending_approval(str(row["id"]))
+        if packet is not None:
+            inbox.append({"run": _run(row).model_dump(mode="json"), "packet": packet})
+    return inbox
+
+
 @router.get("/runs/{run_id}/approval")
 async def pending_approval(run_id: UUID, request: Request) -> dict[str, Any]:
     """The review packet the run is waiting on."""
