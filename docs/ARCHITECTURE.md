@@ -164,7 +164,7 @@ Model names live only in assignment tables and presets.
 | `ledger_chain_head` | Each chain's recorded length and last hash; `sealed` once the run is anchored |
 | `registry_entry` | Kind (skill, agent), name, version, digest, source commit, status |
 | `policy_decision` | Input digest, policy version, result |
-| `sandbox_job` | Idempotency key, run, stage, attempt, status, sandbox reference, started / ended |
+| `sandbox_job` | Idempotency key, run, stage, attempt, queue, status, request, response, sandbox reference, runner, heartbeat, started / ended (A20) |
 | `side_effect` | Idempotency key, connector, operation, external reference, status |
 
 Checkpoints are stored by our own saver in the `checkpoint` and `checkpoint_write` tables (A19). `ledger_event` rows are never updated or deleted. The hash chain is per run: each row stores the hash of the previous row of the same run, so concurrent runs do not serialise on one chain and an export can prove a run's chain is intact. When a run ends, its final hash is written as an anchor row on a global chain (`run_id` null), which fixes the order of completed runs.
@@ -264,4 +264,7 @@ Known weakness in v1: the Kiro key is one shared secret, not a per-run credentia
 | A16 | Registry entries are signed with cosign and a held key pair, not keyless | Works without internet access |
 | A17 | The ledger hash chain is per run, with a global anchor row at run end | One global chain would serialise every write |
 | A19 | The Postgres checkpoint saver is our own, on asyncpg (owner, 18 Dec) | The upstream saver depends on psycopg, which is LGPL-3.0 |
+| A20 | The `sandbox_job` table is the job queue. A runner process claims a queued job, keeps a heartbeat on it and stores the result; the orchestrator inserts the row (or finds it there) and waits. A job whose heartbeat stops is failed as an error and the stage runs again as a new attempt, three at most (19 Dec) | Postgres is already there, so no broker is needed; the job outlives the orchestrator because another process owns it |
+| A21 | The harness sees a plain directory of files. The git data sits beside the workspace, on the runner's side, and the runner runs `git` with hooks off | Nothing the agent writes is executed by git, and no remote or credential exists inside the sandbox |
+| A22 | Locally the runner reaches Docker through a socket proxy that allows container calls only, and sandboxes mount their job's directories as sub-paths of one named volume | The runner needs no host paths and no wider access to the daemon |
 | A18 | Until T06 the factory repository is the `factory/` folder of the code repository | One repository to start; it is split out when the governance pipeline needs its own |

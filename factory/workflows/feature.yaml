@@ -17,6 +17,11 @@ stages:
   - id: build
     kind: agent
     gate: G4
+    # The default assignment. The stub harness applies the project's scripted
+    # edits; a real harness replaces it by changing these two lines.
+    executor:
+      kind: harness
+      harness: stub
   - id: review
     kind: agent
     gate: G5

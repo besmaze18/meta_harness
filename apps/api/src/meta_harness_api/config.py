@@ -16,6 +16,8 @@ class Settings:
     s3_region: str
     branding_file: str
     workflow_file: str
+    projects_file: str
+    job_queue: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -34,4 +36,6 @@ class Settings:
             s3_region=env.get("S3_REGION", "us-east-1"),
             branding_file=env.get("BRANDING_FILE", "factory/branding.yaml"),
             workflow_file=env.get("WORKFLOW_FILE", "factory/workflows/feature.yaml"),
+            projects_file=env.get("PROJECTS_FILE", "factory/projects.yaml"),
+            job_queue=env.get("RUNNER_QUEUE", "default"),
         )

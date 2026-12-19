@@ -6,14 +6,16 @@ keyed by its run id; a run is driven by at most one task at a time.
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
+from meta_harness_contract import JobPort
+
 from .compiler import compile_workflow
-from .definition import Workflow
+from .definition import Project, Workflow
 from .ports import RunRecorder
 from .state import Decision, RunState, RunStatus
 
@@ -36,11 +38,17 @@ class StaleApprovalError(Exception):
 
 class Orchestrator:
     def __init__(
-        self, workflow: Workflow, recorder: RunRecorder, checkpointer: BaseCheckpointSaver[Any]
+        self,
+        workflow: Workflow,
+        recorder: RunRecorder,
+        checkpointer: BaseCheckpointSaver[Any],
+        jobs: JobPort | None = None,
+        projects: Mapping[str, Project] | None = None,
     ) -> None:
         self.workflow = workflow
+        self.projects = dict(projects or {})
         self._recorder = recorder
-        self._graph = compile_workflow(workflow, recorder, checkpointer)
+        self._graph = compile_workflow(workflow, recorder, checkpointer, jobs, self.projects)
         self._busy: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
         self._driving: dict[str, asyncio.Task[None]] = {}
@@ -49,10 +57,13 @@ class Orchestrator:
     def _config(run_id: str) -> Any:
         return {"configurable": {"thread_id": run_id}}
 
-    async def start(self, run_id: str, ticket: dict[str, Any]) -> None:
+    async def start(
+        self, run_id: str, ticket: dict[str, Any], *, project: str = "", tracker_key: str = ""
+    ) -> None:
         """Begin a run in the background. Returns once it is scheduled."""
         self._claim(run_id)
-        self._spawn(run_id, RunState(run_id=run_id, ticket=ticket))
+        state = RunState(run_id=run_id, ticket=ticket, project=project, tracker_key=tracker_key)
+        self._spawn(run_id, state)
 
     async def pending_approval(self, run_id: str) -> dict[str, Any] | None:
         """The review packet the run is paused on, if it is paused."""

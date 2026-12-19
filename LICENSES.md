@@ -114,3 +114,7 @@ Each needs the owner's agreement.
 | SeaweedFS | Apache-2.0 | S3-compatible object store in the Compose stack (MinIO and Garage are AGPL) |
 | nginx | BSD-2-Clause | Serves the portal and proxies the api |
 | Node.js | MIT | Builds the portal; not in a shipped image |
+| Docker CLI | Apache-2.0 | In the runner image; starts and removes sandbox containers |
+| docker-socket-proxy | Apache-2.0 | Compose stack only; limits the runner to container calls on the Docker socket |
+| Python image | PSF-2.0 | The local sandbox image and the base of the api and runner images (Debian packages inside carry their own licences) |
+| git | GPL-2.0 | In the runner image, run as a separate program to clone and push; not linked into our code. Outside the permitted list. Owner to confirm, or the runner moves to a permissively licensed git library |

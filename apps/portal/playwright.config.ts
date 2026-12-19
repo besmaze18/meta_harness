@@ -4,7 +4,9 @@ import { defineConfig } from "@playwright/test";
 // machine with a pre-installed browser skip the download.
 export default defineConfig({
   testDir: "e2e",
-  timeout: 30_000,
+  timeout: 90_000,
+  // The Build stage runs in a real sandbox, which takes a few seconds.
+  expect: { timeout: 30_000 },
   retries: 0,
   reporter: [["list"]],
   use: {

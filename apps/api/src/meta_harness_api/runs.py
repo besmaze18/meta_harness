@@ -91,6 +91,8 @@ async def create_run(
 ) -> Run:
     """Create a run. Repeating the request with the same Idempotency-Key header
     returns the first run with status 200 and writes nothing."""
+    if body.project not in _orchestrator(request).projects:
+        raise HTTPException(status_code=422, detail=f"unknown project: {body.project}")
     run_id = uuid4()
     async with _pool(request).acquire() as conn, conn.transaction():
         row = await conn.fetchrow(
@@ -134,7 +136,9 @@ async def create_run(
             payload={"from": None, "to": STATUS_CREATED},
         )
     if body.start:
-        await _orchestrator(request).start(str(run_id), body.ticket)
+        await _orchestrator(request).start(
+            str(run_id), body.ticket, project=body.project, tracker_key=body.tracker_key
+        )
     return _run(row)
 
 
@@ -146,10 +150,18 @@ async def start_run(run_id: UUID, request: Request) -> Run:
     if row["status"] != STATUS_CREATED:
         raise HTTPException(status_code=409, detail=f"run is {row['status']}, not created")
     try:
-        await _orchestrator(request).start(str(run_id), row["ticket"])
+        await _orchestrator(request).start(
+            str(run_id), row["ticket"], project=row["project"], tracker_key=row["tracker_key"]
+        )
     except RunBusyError:
         raise HTTPException(status_code=409, detail="run is already starting") from None
     return _run(row)
+
+
+@router.get("/projects")
+async def projects(request: Request) -> list[str]:
+    """Names of the projects a run can be started for."""
+    return sorted(_orchestrator(request).projects)
 
 
 @router.get("/workflow")
@@ -163,6 +175,7 @@ async def workflow(request: Request) -> dict[str, Any]:
                 "id": stage.id,
                 "kind": str(stage.kind),
                 "gate": stage.gate,
+                "executor": stage.executor.harness if stage.executor else None,
                 "approval": None
                 if stage.approval is None
                 else "always"

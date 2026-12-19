@@ -14,6 +14,18 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
   const [errors, setErrors] = useState<{ trackerKey?: string; title?: string }>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [projects, setProjects] = useState<string[]>(["demo"]);
+
+  useEffect(() => {
+    if (!open) return;
+    api
+      .projects()
+      .then((names) => {
+        setProjects(names);
+        setProject((current) => (names.includes(current) ? current : (names[0] ?? current)));
+      })
+      .catch(() => undefined); // the list stays as it was; starting the run reports any problem
+  }, [open]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -78,11 +90,17 @@ export function StartRunDialog({ open, onClose }: { open: boolean; onClose: () =
           </div>
           <div className="field">
             <label htmlFor="run-project">Project</label>
-            <input
+            <select
               id="run-project"
               value={project}
               onChange={(event) => setProject(event.target.value)}
-            />
+            >
+              {projects.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
         <div className="field">

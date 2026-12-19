@@ -78,6 +78,21 @@ export function describe(event: LedgerEvent): { text: string; tone: Tone } {
           (p.comment ? `. "${String(p.comment)}"` : ""),
         tone: p.decision === "approve" ? "good" : p.decision === "reject" ? "bad" : "warn",
       };
+    case "job.submitted":
+      return { text: `${stage} handed to a sandbox on branch ${String(p.branch)}`, tone: "neutral" };
+    case "job.completed":
+      if (p.status === "passed") {
+        return {
+          text: `${stage} sandbox finished: commit ${String(p.commit_sha).slice(0, 7)} on ${String(p.branch)}`,
+          tone: "good",
+        };
+      }
+      return {
+        text: `${stage} sandbox ended ${label(String(p.status)).toLowerCase()}: ${String(p.reason)}`,
+        tone: p.status === "error" ? "warn" : "bad",
+      };
+    case "side_effect.sent":
+      return { text: `Branch ${String(p.target)} pushed`, tone: "neutral" };
     case "run.status_changed":
       return {
         text: `Status changed to ${label(String(p.to)).toLowerCase()}`,

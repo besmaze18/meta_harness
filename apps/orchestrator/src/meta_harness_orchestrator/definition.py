@@ -3,10 +3,12 @@
 import hashlib
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from meta_harness_contract import Check, Executor, ExecutorKind
 
 RESERVED_NODE_NAMES = {"begin", "completed", "rejected", "failed"}
 
@@ -36,6 +38,12 @@ class Stage(BaseModel):
     kind: NodeKind
     gate: str | None = None
     approval: Literal["always"] | RiskApproval | None = None
+    # The workflow's default assignment for this stage's agent (invariant 4).
+    executor: Executor | None = None
+
+    @property
+    def runs_as_job(self) -> bool:
+        return self.executor is not None and self.executor.kind is ExecutorKind.HARNESS
 
     def needs_approval(self, risk_class: str | None) -> bool:
         if self.approval is None:
@@ -77,3 +85,25 @@ def load_workflow(path: Path) -> Workflow:
     raw = path.read_bytes()
     workflow = Workflow.model_validate(yaml.safe_load(raw))
     return workflow.model_copy(update={"digest": hashlib.sha256(raw).hexdigest()})
+
+
+class ProjectRepo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1)
+    base_ref: str = "main"
+
+
+class Project(BaseModel):
+    """What the lane needs to know about one code repository."""
+
+    model_config = ConfigDict(extra="forbid")
+    repo: ProjectRepo
+    checks: list[Check] = Field(default_factory=lambda: [])  # the Build gate's commands
+    protected_paths: list[str] = Field(default_factory=lambda: [])
+    # The stub harness's scripted edits, for trials and tests.
+    stub_script: dict[str, Any] | None = None
+
+
+def load_projects(path: Path) -> dict[str, Project]:
+    raw: dict[str, Any] = yaml.safe_load(path.read_text()) or {}
+    return {name: Project.model_validate(body) for name, body in raw.items()}

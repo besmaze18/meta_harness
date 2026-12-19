@@ -43,6 +43,8 @@ class GateResult(TypedDict):
     gate: str | None
     passed: bool
     evidence_uri: str | None
+    # Set when the stage's job broke without doing the work; the stage runs again.
+    retryable: NotRequired[bool]
 
 
 class DecisionRecord(TypedDict):
@@ -55,6 +57,8 @@ class DecisionRecord(TypedDict):
 class RunState(TypedDict):
     run_id: str
     ticket: dict[str, Any]
+    project: NotRequired[str]
+    tracker_key: NotRequired[str]
     risk_class: NotRequired[str | None]
     stage: NotRequired[str]
     attempts: NotRequired[dict[str, int]]

@@ -7,8 +7,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from meta_harness_orchestrator import Orchestrator, load_workflow
+from meta_harness_orchestrator import Orchestrator, load_projects, load_workflow
 from meta_harness_orchestrator.checkpoint_postgres import AsyncpgSaver
+from meta_harness_runner.store import JobClient
 
 from . import db, runs
 from .branding import Branding, load_branding
@@ -35,7 +36,11 @@ def create_app(
         await db.migrate(settings.migration_database_url, settings.runtime_db_role)
         pool = app.state.pool = await db.create_pool(settings.database_url)
         orchestrator = app.state.orchestrator = Orchestrator(
-            load_workflow(Path(settings.workflow_file)), LedgerRecorder(pool), AsyncpgSaver(pool)
+            load_workflow(Path(settings.workflow_file)),
+            LedgerRecorder(pool),
+            AsyncpgSaver(pool),
+            JobClient(pool, settings.job_queue),
+            load_projects(Path(settings.projects_file)),
         )
         try:
             await ensure_bucket(settings)

@@ -28,6 +28,7 @@ export interface Stage {
   id: string;
   kind: string;
   gate: string | null;
+  executor: string | null;
   approval: "always" | { risk_classes: string[] } | null;
 }
 
@@ -118,6 +119,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   branding: () => request<Branding>("/branding"),
   workflow: () => request<Workflow>("/workflow"),
+  projects: () => request<string[]>("/projects"),
   runs: () => request<Run[]>("/runs"),
   audit: (runId: string) => request<AuditExport>(`/runs/${runId}/audit-export`),
   inbox: () => request<InboxItem[]>("/approvals"),

@@ -46,7 +46,7 @@ async def _start(client: httpx.AsyncClient, ticket: dict[str, Any] | None = None
 async def _wait(client: httpx.AsyncClient, run_id: str, *statuses: str) -> dict[str, Any]:
     """Poll until the run reaches one of the statuses."""
     run: dict[str, Any] = {}
-    for _ in range(200):
+    for _ in range(1200):  # Build runs in a real sandbox, which takes seconds
         run = (await client.get(f"/runs/{run_id}")).json()
         if run["status"] in statuses:
             return run
@@ -55,7 +55,7 @@ async def _wait(client: httpx.AsyncClient, run_id: str, *statuses: str) -> dict[
 
 
 async def _wait_for_approval(client: httpx.AsyncClient, run_id: str, approval_id: str) -> None:
-    for _ in range(200):
+    for _ in range(1200):
         response = await client.get(f"/runs/{run_id}/approval")
         if response.status_code == 200 and response.json()["approval_id"] == approval_id:
             return

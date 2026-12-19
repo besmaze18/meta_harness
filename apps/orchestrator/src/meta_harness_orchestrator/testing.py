@@ -1,10 +1,14 @@
 """Test doubles for code that drives the orchestrator.
 
 FakeRecorder is an in-memory RunRecorder, idempotent on key like the real one.
+FakeJobs is a JobPort that answers from a script, one answer per job key.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
+
+from meta_harness_contract import ExecutorRequest, ExecutorResponse, JobStatus
 
 from .state import RunStatus
 
@@ -57,3 +61,31 @@ class FakeRecorder:
             for rid, kind, p in self.events
             if rid == run_id and kind == "stage.started"
         ]
+
+
+@dataclass
+class FakeJobs:
+    """Each new job key takes the next scripted status; a repeated key gets the
+    answer it got before, as attaching to a real job would."""
+
+    script: list[JobStatus] = field(default_factory=lambda: [])
+    started: list[ExecutorRequest] = field(default_factory=lambda: [])
+    hold: asyncio.Event | None = None  # when set, jobs wait here before answering
+    _answers: dict[str, ExecutorResponse] = field(default_factory=lambda: {})
+
+    async def run(self, request: ExecutorRequest) -> ExecutorResponse:
+        key = request.idempotency_key
+        if key not in self._answers:
+            self.started.append(request)
+            status = self.script.pop(0) if self.script else JobStatus.PASSED
+            passed = status is JobStatus.PASSED
+            self._answers[key] = ExecutorResponse(
+                status=status,
+                reason=None if passed else f"scripted {status}",
+                branch=request.repo.branch if passed else None,
+                commit_sha="c" * 40 if passed else None,
+                evidence_uri=f"memory://{key}/evidence.json",
+            )
+        if self.hold is not None:
+            await self.hold.wait()
+        return self._answers[key]

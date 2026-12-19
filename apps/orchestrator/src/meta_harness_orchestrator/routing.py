@@ -27,6 +27,8 @@ def _onward(workflow: Workflow, stage: Stage) -> str:
 
 def after_gate(workflow: Workflow, stage: Stage, state: RunState) -> str:
     gate = state.get("gate")
+    if gate is not None and gate.get("retryable"):
+        return stage.id  # the job broke; a new attempt is a new job
     if gate is None or not gate["passed"]:
         return FAILED  # the retry ladder replaces this in T05
     if stage.needs_approval(state.get("risk_class")):
@@ -50,7 +52,7 @@ def after_approval(workflow: Workflow, stage: Stage, state: RunState) -> str:
 
 
 def gate_targets(workflow: Workflow, stage: Stage) -> list[str]:
-    targets = [FAILED, _onward(workflow, stage)]
+    targets = [FAILED, _onward(workflow, stage), stage.id]
     if stage.approval is not None:
         targets.append(approval_node(stage))
     return targets

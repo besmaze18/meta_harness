@@ -49,6 +49,12 @@ test("a person starts a run in the portal and approves it through to completion"
   await approval.getByRole("button", { name: "Approve" }).click();
   await expect(approval).toContainText("Review needs your decision");
   await expect(stage(page, "build")).toHaveAttribute("data-state", "done");
+  await expect(stage(page, "build")).toContainText("G4 passed");
+  // Build ran in a sandbox: the runner pushed a branch and the portal shows it.
+  const build = page.getByTestId("build-result");
+  await expect(build).toContainText("Passed");
+  await expect(build).toContainText("run/ui-");
+  await expect(page.getByTestId("activity")).toContainText("pushed");
 
   await approval.getByRole("button", { name: "Approve" }).click();
   await expect(approval).toContainText("Deploy needs your decision");

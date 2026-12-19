@@ -23,6 +23,15 @@ interface StageView {
 }
 
 /** What each stage of the lane looks like for this run, read from its ledger. */
+interface BuildResult {
+  status: string;
+  reason: string | null;
+  branch: string | null;
+  commit_sha: string | null;
+  attempt: number;
+  diff_stats: { files: number; insertions: number; deletions: number } | null;
+}
+
 function stageViews(workflow: Workflow, audit: AuditExport): StageView[] {
   const { run, events } = audit;
   const currentIndex = workflow.stages.findIndex((stage) => stage.id === run.current_stage);
@@ -76,6 +85,11 @@ function StageLane({ views }: { views: StageView[] }) {
           <span className="stage-state">{STATE_TEXT[state]}</span>
           <span className="stage-meta">
             <span className="chip">{stage.kind}</span>
+            {stage.executor && (
+              <span className="chip" title="The harness this stage runs on">
+                {stage.executor} harness
+              </span>
+            )}
             {stage.gate && (
               <span className={`chip ${gatePassed === true ? "tone-good" : gatePassed === false ? "tone-bad" : ""}`}>
                 {stage.gate}
@@ -137,6 +151,10 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
   const { run, chain, anchor, events } = audit;
   const views = stageViews(workflow, audit);
   const finished = TERMINAL.includes(run.status);
+  // The newest sandbox job result, as the ledger recorded it.
+  const build = [...events].reverse().find((event) => event.kind === "job.completed")?.payload as
+    | BuildResult
+    | undefined;
 
   return (
     <>
@@ -191,6 +209,48 @@ export function RunPage({ runId, workflow, actor, onActor }: Props) {
             onActor={onActor}
             onDecided={() => void refresh()}
           />
+        </section>
+      )}
+
+      {build && (
+        <section className="card" aria-labelledby="build-title" data-testid="build-result">
+          <h2 id="build-title">Build result</h2>
+          <dl className="facts">
+            <div>
+              <dt>Outcome</dt>
+              <dd>{label(String(build.status))}</dd>
+            </div>
+            {build.branch && (
+              <div>
+                <dt>Branch</dt>
+                <dd className="mono">{String(build.branch)}</dd>
+              </div>
+            )}
+            {build.commit_sha && (
+              <div>
+                <dt>Commit</dt>
+                <dd className="mono">{String(build.commit_sha).slice(0, 10)}</dd>
+              </div>
+            )}
+            {build.diff_stats && (
+              <div>
+                <dt>Change</dt>
+                <dd>
+                  {build.diff_stats.files} files, +{build.diff_stats.insertions} −
+                  {build.diff_stats.deletions}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Attempt</dt>
+              <dd>{String(build.attempt)}</dd>
+            </div>
+          </dl>
+          {build.reason && <p className="muted">{String(build.reason)}</p>}
+          <p className="muted">
+            The runner cloned the repository, ran the harness and the checks in a sandbox, and kept
+            their output as evidence.
+          </p>
         </section>
       )}
 
